@@ -1,0 +1,452 @@
+package com.layland.ramianshome;
+
+import android.os.Build;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.CookieManager;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+final class SHome {
+    private static final String CLOUD = "https://shome-api.samsung-ihp.com/";
+    private static final String MHPS = "v18/mhps/auth/";
+    private static final String DEVICE = "device/";
+    private static final DateTimeFormatter TIMESTAMP =
+            DateTimeFormatter.ofPattern("uuuuMMddHHmmss", Locale.ROOT);
+    private static final String[][] MHPS_TYPES = {
+            {"light", "jm"}, {"dimming", "dm"}, {"sensitive_light", "sjm"},
+            {"boiler/bl", "bl"}, {"boiler/br", "br"}
+    };
+    private final CookieManager cookies = new CookieManager();
+    private String token;
+    private String wallpad;
+    private String home;
+    private boolean mhps;
+
+    static final class Failure extends Exception {
+        final int status;
+        Failure(String message, int status) {
+            super(message);
+            this.status = status;
+        }
+    }
+
+    static final class Device {
+        final String type, address, parent, name;
+        final boolean heating;
+        final Boolean on;
+        final Double current, target;
+
+        Device(String type, String address, String parent, String name, Boolean on,
+               Double current, Double target) {
+            this.type = type;
+            this.address = address;
+            this.parent = parent;
+            this.name = name;
+            this.heating = type.startsWith("boiler/") || type.equals("heater");
+            this.on = on;
+            this.current = current;
+            this.target = target;
+        }
+
+        int minimum() { return type.equals("boiler/br") ? 10 : 5; }
+    }
+
+    static final class DeviceList {
+        final List<Device> devices;
+        final boolean partial;
+        DeviceList(List<Device> devices, boolean partial) {
+            this.devices = devices;
+            this.partial = partial;
+        }
+    }
+
+    static List<JSONObject> rows(JSONObject source, String key) {
+        List<JSONObject> items = new ArrayList<>();
+        JSONArray array = source.optJSONArray(key);
+        if (array != null) {
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject item = array.optJSONObject(i);
+                if (item != null) items.add(item);
+            }
+        }
+        return items;
+    }
+
+    static String field(JSONObject object, String key) {
+        return object.isNull(key) ? "" : object.optString(key, "").trim();
+    }
+
+    static Double number(JSONObject object, String key) {
+        try {
+            double value = Double.parseDouble(field(object, key).replace(",", ""));
+            return Double.isFinite(value) ? value : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static String id(String value) {
+        return value.matches("[A-Za-z0-9_-]{1,128}") ? value : "";
+    }
+
+    private static Boolean power(JSONObject object, String key) {
+        String value = field(object, key).toLowerCase(Locale.ROOT);
+        if (value.equals("1") || value.equals("on") || value.equals("true")) return true;
+        if (value.equals("0") || value.equals("off") || value.equals("false")) return false;
+        return null;
+    }
+
+    private static String digest(String value) throws Exception {
+        byte[] bytes = MessageDigest.getInstance("SHA-512")
+                .digest(value.getBytes(StandardCharsets.UTF_8));
+        StringBuilder result = new StringBuilder();
+        for (byte b : bytes) result.append(String.format(Locale.ROOT, "%02x", b & 255));
+        return result.toString();
+    }
+
+    static Map<String, String> query(String... entries) {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (int i = 0; i < entries.length; i += 2) result.put(entries[i], entries[i + 1]);
+        return result;
+    }
+
+    private JSONObject request(String method, String path, Map<String, String> values,
+                               String... signingArgs) throws Exception {
+        values.put("createDate", ZonedDateTime.now(ZoneId.of("UTC")).format(TIMESTAMP));
+        String signed = "IHRESTAPI" + String.join("", signingArgs) + String.join("", values.values());
+        values.put("hashData", digest(signed));
+        StringBuilder url = new StringBuilder(CLOUD).append(path).append('?');
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            url.append(entry.getKey()).append('=')
+                    .append(URLEncoder.encode(entry.getValue(), "UTF-8")).append('&');
+        }
+        URI uri = URI.create(url.substring(0, url.length() - 1));
+        HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
+        try {
+            connection.setRequestMethod(method);
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(9000);
+            connection.setReadTimeout(10000);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Accept-Language", "ko");
+            connection.setRequestProperty("X-OS-TYPE", "ANDROID");
+            connection.setRequestProperty("X-OS-VERSION", Build.VERSION.RELEASE);
+            connection.setRequestProperty("X-DEVICE-MODEL", Build.MODEL);
+            if (token != null) connection.setRequestProperty("Authorization", "Bearer " + token);
+            if (path.equals("v18/users/checkAppVersion")) {
+                connection.setRequestProperty("Authorization", "Bearer");
+            }
+            for (Map.Entry<String, List<String>> header : cookies.get(uri, Collections.emptyMap()).entrySet()) {
+                connection.setRequestProperty(header.getKey(), String.join("; ", header.getValue()));
+            }
+            if (method.equals("PUT")) {
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(0);
+                connection.getOutputStream().close();
+            }
+            int status = connection.getResponseCode();
+            cookies.put(uri, connection.getHeaderFields());
+            if (status == 401 && token == null) {
+                throw new Failure("sHome 아이디와 비밀번호를 확인해 주세요.", status);
+            }
+            if (status == 401 || status == 403) {
+                throw new Failure("연결이 만료되었거나 이 항목의 조회 권한이 없어요.", status);
+            }
+            if (status == 429) throw new Failure("요청이 제한되었어요. 잠시 후 다시 시도해 주세요.", status);
+            if (status < 200 || status >= 300) {
+                throw new Failure("sHome 서버 응답 오류 (HTTP " + status + ")", status);
+            }
+            try (InputStream input = connection.getInputStream()) {
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (output.size() + count > 1024 * 1024) {
+                        throw new Failure("sHome 응답을 읽을 수 없어요.", 502);
+                    }
+                    output.write(buffer, 0, count);
+                }
+                String body = output.toString("UTF-8");
+                return body.trim().isEmpty() ? new JSONObject() : new JSONObject(body);
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    boolean isMhps() { return mhps; }
+
+    void login(String user, String password, String installationId) throws Exception {
+        token = null;
+        cookies.getCookieStore().removeAll();
+        try {
+            request("GET", "v18/users/checkAppVersion",
+                    query("appName", "SHOME", "osType", "ANDROID", "currentVersion", "30148"));
+        } catch (Failure failed) {
+            if (failed.status == 429) throw failed;
+        }
+        JSONObject response = request("PUT", "v18/users/login", query(
+                "userId", user, "password", digest(password), "mobileDeviceIdno", installationId,
+                "appRegstId", "", "language", "KOR"));
+        String access = field(response, "accessToken");
+        if (access.isEmpty()) {
+            int lock = response.optInt("loginLimitTimeCeil", 0);
+            String message = lock > 0
+                    ? "로그인이 제한되었어요. 약 " + lock + "분 뒤에 다시 시도해 주세요."
+                    : "sHome 로그인에 실패했어요. 공식 앱의 계정을 확인해 주세요.";
+            throw new Failure(message, 401);
+        }
+        token = access;
+        wallpad = id(field(response, "ihdId"));
+        home = id(field(response, "homeId"));
+        String protocol = field(response, "isMhpsUser");
+        mhps = protocol.equals("1") || protocol.equalsIgnoreCase("true");
+    }
+
+    private JSONObject getMhps(String path, String... args) throws Exception {
+        return request("GET", MHPS + path, query(), args);
+    }
+
+    DeviceList devices() throws Exception {
+        return mhps ? mhpsDevices() : legacyDevices();
+    }
+
+    private DeviceList mhpsDevices() throws Exception {
+        Map<String, JSONObject> inventory = new LinkedHashMap<>();
+        for (JSONObject item : rows(getMhps(DEVICE + "all_list"), "deviceList")) {
+            inventory.put(field(item, "id"), item);
+        }
+        List<String[]> relevant = new ArrayList<>();
+        for (String[] type : MHPS_TYPES) {
+            if (inventory.keySet().stream().anyMatch(key -> key.startsWith(type[1]))) {
+                relevant.add(type);
+            }
+        }
+        if (relevant.isEmpty()) relevant.addAll(Arrays.asList(MHPS_TYPES));
+        List<Device> result = new ArrayList<>();
+        Exception last = null;
+        int scanned = 0;
+        for (String[] type : relevant) {
+            try {
+                for (JSONObject item : rows(getMhps(DEVICE + type[0] + "/all_state"), "deviceList")) {
+                    String address = id(field(item, "address"));
+                    if (address.isEmpty()) continue;
+                    JSONObject info = inventory.getOrDefault(type[1] + address, new JSONObject());
+                    String name = field(info, "name");
+                    if (name.isEmpty()) name = field(info, "location");
+                    result.add(mhpsDevice(type[0], address, name, item));
+                }
+                scanned++;
+            } catch (Exception failed) {
+                stopOnLimit(failed);
+                last = failed;
+            }
+        }
+        if (scanned == 0 && last != null) throw last;
+        return new DeviceList(result, last != null);
+    }
+
+    private DeviceList legacyDevices() throws Exception {
+        if (wallpad.isEmpty()) throw new Failure("월패드 정보를 받지 못했어요.", 502);
+        Map<String, String> parents = new LinkedHashMap<>();
+        boolean partial = false;
+        int offset = 0;
+        while (offset < 120) {
+            JSONObject page;
+            try {
+                Map<String, String> query = offset == 0 ? query()
+                        : query("offset", Integer.toString(offset), "limit", "3");
+                page = request("GET", "v16/settings/" + wallpad + "/devices/", query, wallpad);
+            } catch (Exception failed) {
+                stopOnLimit(failed);
+                if (offset == 0) throw failed;
+                partial = true;
+                break;
+            }
+            List<JSONObject> items = rows(page, "deviceList");
+            for (JSONObject item : items) {
+                String model = field(item, "thngModelTypeId");
+                String parent = id(field(item, "thngId"));
+                if (parent.isEmpty()) continue;
+                if (model.equals("TD00000069")) parents.put(parent, "light");
+                if (model.equals("TD00000075")) parents.put(parent, "heater");
+            }
+            offset += items.size();
+            JSONObject pagination = page.optJSONObject("pagination");
+            if (pagination == null || offset >= pagination.optInt("total", 0)) break;
+            if (items.isEmpty() || offset >= 120) {
+                partial = true;
+                break;
+            }
+        }
+        List<Device> result = new ArrayList<>();
+        Exception last = null;
+        int scanned = 0;
+        for (Map.Entry<String, String> entry : parents.entrySet()) {
+            try {
+                for (JSONObject item : legacyState(entry.getValue(), entry.getKey())) {
+                    String address = id(field(item, "deviceId"));
+                    if (!address.isEmpty()) {
+                        result.add(legacyDevice(entry.getValue(), entry.getKey(), address, item));
+                    }
+                }
+                scanned++;
+            } catch (Exception failed) {
+                stopOnLimit(failed);
+                last = failed;
+            }
+        }
+        if (scanned == 0 && last != null) throw last;
+        return new DeviceList(result, partial || last != null);
+    }
+
+    private List<JSONObject> legacyState(String type, String parent) throws Exception {
+        return rows(request("GET", "v18/settings/" + type + "/" + parent, query(), parent),
+                "deviceInfoList");
+    }
+
+    private Device mhpsDevice(String type, String address, String name, JSONObject item) {
+        boolean heat = type.startsWith("boiler/");
+        Boolean on = power(item, type.equals("boiler/bl") ? "powerRoom" : "power");
+        if (on == null && (type.equals("dimming") || type.equals("sensitive_light"))) {
+            Double level = number(item, "level");
+            if (level != null) on = level > 0;
+        }
+        if (name.isEmpty()) name = (heat ? "난방 " : "조명 ") + address;
+        return new Device(type, address, "", name, on,
+                number(item, "heatingRoom"), number(item, "heatingDesireRoom"));
+    }
+
+    private Device legacyDevice(String type, String parent, String address, JSONObject item) {
+        boolean heat = type.equals("heater");
+        String name = field(item, "nickname");
+        if (name.isEmpty()) name = (heat ? "난방 " : "조명 ") + address;
+        Double status = number(item, "deviceStatus");
+        Boolean on = power(item, "deviceStatus");
+        if (status != null) on = status != 0;
+        return new Device(type, address, parent, name, on,
+                number(item, "currentTemp"), number(item, "setTemp"));
+    }
+
+    private static void stopOnLimit(Exception e) throws Exception {
+        if (e instanceof Failure && (((Failure) e).status == 401 || ((Failure) e).status == 429)) throw e;
+    }
+
+    private JSONObject mhpsState(Device device, String expected) throws Exception {
+        String path = DEVICE + device.type;
+        JSONObject item;
+        try {
+            item = getMhps(path + "/" + device.address + "/state", device.address);
+        } catch (Exception e) {
+            stopOnLimit(e);
+            if (!device.heating) throw e;
+            item = new JSONObject();
+        }
+        if (device.heating && field(item, expected).isEmpty()) {
+            for (JSONObject candidate : rows(getMhps(path + "/all_state"), "deviceList")) {
+                if (field(candidate, "address").equals(device.address)) return candidate;
+            }
+        }
+        return item;
+    }
+
+    Device command(Device device, Boolean on, Integer temperature) throws Exception {
+        if (temperature != null && (!device.heating ||
+                temperature < device.minimum() || temperature > 40)) {
+            throw new Failure("이 기기의 희망 온도 범위를 확인해 주세요.", 422);
+        }
+        if (mhps) {
+            String address = device.address;
+            String path = DEVICE + device.type + "/" + address;
+            if (temperature != null) {
+                String degrees = String.valueOf(temperature);
+                getMhps(path + "/one_function/heatingdesireroom/" + degrees,
+                        address, "heatingdesireroom", degrees);
+            } else {
+                String setting = Boolean.TRUE.equals(on) ? "1" : "0";
+                if (device.type.equals("boiler/bl")) {
+                    JSONObject state = mhpsState(device, "powerWater");
+                    Boolean water = power(state, "powerWater");
+                    if (water == null && (!field(state, "powerWater").isEmpty()
+                            || power(state, "powerRoom") == null)) {
+                        throw new Failure("난방 또는 온수 상태를 읽을 수 없어 전원을 변경하지 않았어요.", 502);
+                    }
+                    String waterSetting = Boolean.TRUE.equals(water) ? "1" : "0";
+                    getMhps(path + "/power/" + setting + "/" + waterSetting,
+                            address, setting, waterSetting);
+                } else {
+                    getMhps(path + "/power/" + setting, address, setting);
+                }
+            }
+        } else {
+            String operation = temperature == null ? "on-off" : "temperature";
+            String setting = temperature == null ? (Boolean.TRUE.equals(on) ? "ON" : "OFF")
+                    : String.valueOf(temperature);
+            request("PUT", "v18/settings/" + device.type + "/" + device.parent + "/"
+                    + device.address + "/" + operation, query("state", setting),
+                    device.parent, device.address);
+        }
+        for (int wait : new int[]{1200, 2400}) {
+            Thread.sleep(wait);
+            try {
+                Device actual = null;
+                if (mhps) {
+                    String key = temperature != null ? "heatingDesireRoom"
+                            : device.type.equals("boiler/bl") ? "powerRoom" : "power";
+                    actual = mhpsDevice(device.type, device.address, device.name, mhpsState(device, key));
+                } else {
+                    for (JSONObject item : legacyState(device.type, device.parent)) {
+                        if (field(item, "deviceId").equals(device.address)) {
+                            actual = legacyDevice(device.type, device.parent, device.address, item);
+                            break;
+                        }
+                    }
+                }
+                if (actual != null && (temperature == null ? on.equals(actual.on)
+                        : actual.target != null && actual.target.doubleValue() == temperature.doubleValue())) {
+                    return actual;
+                }
+            } catch (Exception failed) {
+                stopOnLimit(failed);
+            }
+        }
+        return null;
+    }
+
+    JSONObject homeMode() throws Exception {
+        return mhps ? getMhps("homemode/list_and_state") : new JSONObject();
+    }
+
+    JSONObject energy() throws Exception {
+        if (mhps) return getMhps("contents/norems/energy/towmond");
+        if (home.isEmpty()) return new JSONObject();
+        LocalDate date = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        String year = String.valueOf(date.getYear());
+        String month = String.valueOf(date.getMonthValue());
+        return request("GET", "v18/complex/" + home + "/energy-amount/" + year + "/" + month,
+                query(), home, year, month);
+    }
+
+    JSONObject expenses() throws Exception {
+        return mhps ? getMhps("contents/expense/towmond") : new JSONObject();
+    }
+}
