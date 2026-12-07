@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f6f1">
+  <title>우리집 · sHome 연결 테스트</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="header shell">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i></span>우리집</div>
+    <span id="connection" class="connection"><i></i>연결 대기</span>
+  </header>
+
+  <main class="shell">
+    <div id="sign-in" class="sign-in">
+      <section class="hero" aria-labelledby="welcome-title">
+        <div class="hero-content">
+          <p class="eyebrow">직방 sHome 연결 테스트</p>
+          <h1 id="welcome-title">조명과 난방,<br>우리집에서.</h1>
+          <p class="hero-description">지금 쓰는 계정으로 연결하고<br>집의 조명과 난방이 반응하는지 확인하세요.</p>
+        </div>
+      </section>
+      <section class="sign-in-panel" aria-labelledby="login-title">
+        <div class="sign-in-content">
+          <p class="eyebrow">기존 sHome 계정</p>
+          <h2 id="login-title">우리집 연결하기</h2>
+          <p class="intro">직방 sHome 앱에 로그인할 때 쓰는<br class="desktop-break"> 아이디와 비밀번호를 입력하세요.</p>
+          <form id="login-form">
+            <label for="username">아이디</label>
+            <input id="username" name="username" type="text" placeholder="sHome 아이디" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="150" required>
+            <label for="password">비밀번호</label>
+            <input id="password" name="password" type="password" placeholder="sHome 비밀번호" autocomplete="current-password" maxlength="200" required>
+            <button id="login-button" type="submit" class="primary login-button">sHome 연결 <span aria-hidden="true">→</span></button>
+            <p id="login-error" class="feedback error" role="alert" hidden></p>
+          </form>
+          <p class="privacy">비밀번호는 로그인 요청에 사용되며 앱 서버에 저장하지 않습니다.</p>
+        </div>
+      </section>
+    </div>
+
+    <div id="dashboard" hidden>
+      <section class="dashboard-heading" aria-labelledby="dashboard-title">
+        <div>
+          <p class="eyebrow">직방 sHome 연결 테스트</p>
+          <h1 id="dashboard-title" tabindex="-1">우리집 기기</h1>
+          <p id="account-type" class="intro"></p>
+        </div>
+        <div class="dashboard-actions">
+          <button id="refresh" type="button" class="secondary">새로고침</button>
+          <button id="logout" type="button" class="secondary">연결 해제</button>
+        </div>
+      </section>
+      <p id="dashboard-feedback" class="feedback" role="status" aria-live="polite" hidden></p>
+      <div id="device-sections" class="device-sections" aria-busy="false">
+        <section class="device-section" aria-labelledby="lights-title">
+          <div class="section-heading"><h2 id="lights-title">조명</h2><span id="lights-count" class="counter"></span></div>
+          <div id="lights-list" class="devices"></div>
+        </section>
+        <section class="device-section" aria-labelledby="heat-title">
+          <div class="section-heading"><h2 id="heat-title">난방</h2><span id="heat-count" class="counter"></span></div>
+          <div id="heat-list" class="devices"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer class="shell footer"><span>우리집</span><span>직방 sHome 연동 확인용</span></footer>
+</body>
+</html>
