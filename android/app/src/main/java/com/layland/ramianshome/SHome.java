@@ -454,16 +454,17 @@ final class SHome {
         throw new Failure("등록한 기기 상태를 읽지 못했어요.", 502);
     }
 
-    Device command(Device device, Boolean on, Integer temperature) throws Exception {
+    Device command(Device device, Boolean on, Double temperature) throws Exception {
         if (temperature != null && (!device.heating ||
-                temperature < device.minimum() || temperature > 40)) {
-            throw new Failure("이 기기의 희망 온도 범위를 확인해 주세요.", 422);
+                temperature < device.minimum() || temperature > 40 || temperature * 2 % 1 != 0)) {
+            throw new Failure("이 기기의 희망 온도를 0.5°C 단위로 선택해 주세요.", 422);
         }
+        String degrees = temperature == null ? "" : (temperature % 1 == 0
+                ? Integer.toString(temperature.intValue()) : temperature.toString());
         if (mhps) {
             String address = device.address;
             String path = DEVICE + device.type + "/" + address;
             if (temperature != null) {
-                String degrees = String.valueOf(temperature);
                 getMhps(path + "/one_function/heatingdesireroom/" + degrees,
                         address, "heatingdesireroom", degrees);
             } else {
@@ -485,7 +486,7 @@ final class SHome {
         } else {
             String operation = temperature == null ? "on-off" : "temperature";
             String setting = temperature == null ? (Boolean.TRUE.equals(on) ? "ON" : "OFF")
-                    : String.valueOf(temperature);
+                    : degrees;
             request("PUT", "v18/settings/" + device.type + "/" + device.parent + "/"
                     + device.address + "/" + operation, query("state", setting),
                     device.parent, device.address);

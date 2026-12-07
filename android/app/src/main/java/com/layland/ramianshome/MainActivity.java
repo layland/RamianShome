@@ -740,11 +740,12 @@ public final class MainActivity extends Activity {
     private void temperatureControl(LinearLayout setting, LinearLayout panel, int index, SHome.Device device) {
         LinearLayout stepper = new LinearLayout(this);
         double actual = device.target == null ? -1 : device.target;
-        int start = Math.max(device.minimum(), Math.min(40,
-                actual >= 0 ? (int) Math.round(actual)
-                        : device.current == null ? 22 : (int) Math.round(device.current)));
-        int[] degrees = {-1};
-        Button apply = button("온도 적용", true, view -> control(index, device, null, degrees[0]));
+        int minSteps = 2 * device.minimum();
+        int maxSteps = 80;
+        double baseline = actual >= 0 ? actual : device.current == null ? 22 : device.current;
+        int start = Math.max(minSteps, Math.min(maxSteps, (int) Math.round(baseline * 2)));
+        int[] steps = {-1};
+        Button apply = button("온도 적용", true, view -> control(index, device, null, steps[0] / 2.0));
         apply.setContentDescription(device.name + " 희망 온도 적용");
         Button minus = button("−", false, view -> {});
         minus.setContentDescription(device.name + " 희망 온도 낮추기");
@@ -752,7 +753,7 @@ public final class MainActivity extends Activity {
         plus.setContentDescription(device.name + " 희망 온도 높이기");
         Button value = button("", false, view -> {});
         Runnable update = () -> {
-            int draft = degrees[0];
+            double draft = steps[0] < 0 ? -1 : steps[0] / 2.0;
             double display = draft < 0 ? actual : draft;
             String reading = display < 0 ? "" : amount(display, "");
             value.setText(reading.isEmpty() ? "—" : reading + "°");
@@ -765,28 +766,29 @@ public final class MainActivity extends Activity {
         };
         minus.setOnClickListener(view -> {
             if (busy) return;
-            double display = degrees[0] >= 0 ? degrees[0] : actual >= 0 ? actual : start;
-            degrees[0] = Math.max(device.minimum(), (int) Math.ceil(display) - 1);
+            double display = steps[0] >= 0 ? steps[0] : actual >= 0 ? actual * 2 : start;
+            steps[0] = Math.max(minSteps, Math.min(maxSteps, (int) Math.ceil(display) - 1));
             update.run();
         });
         plus.setOnClickListener(view -> {
             if (busy) return;
-            double display = degrees[0] >= 0 ? degrees[0] : actual >= 0 ? actual : start;
-            degrees[0] = Math.min(40, (int) Math.floor(display) + 1);
+            double display = steps[0] >= 0 ? steps[0] : actual >= 0 ? actual * 2 : start;
+            steps[0] = Math.max(minSteps, Math.min(maxSteps, (int) Math.floor(display) + 1));
             update.run();
         });
         value.setOnClickListener(view -> {
             if (busy) return;
             NumberPicker picker = new NumberPicker(this);
-            picker.setMinValue(device.minimum());
-            picker.setMaxValue(40);
+            picker.setMinValue(minSteps);
+            picker.setMaxValue(maxSteps);
+            picker.setFormatter(step -> amount(step / 2.0, "") + "°");
             picker.setWrapSelectorWheel(false);
-            picker.setValue(degrees[0] < 0 ? start : degrees[0]);
+            picker.setValue(steps[0] < 0 ? start : steps[0]);
             picker.setDescendantFocusability(NumberPicker.FOCUS_BLOCK_DESCENDANTS);
-            new AlertDialog.Builder(this).setTitle("희망 온도 (1°C 단위)").setView(picker)
+            new AlertDialog.Builder(this).setTitle("희망 온도 (0.5°C 단위)").setView(picker)
                     .setNegativeButton("취소", null)
                     .setPositiveButton("선택", (dialog, which) -> {
-                        degrees[0] = picker.getValue();
+                        steps[0] = picker.getValue();
                         update.run();
                     }).show();
         });
@@ -800,7 +802,7 @@ public final class MainActivity extends Activity {
         update.run();
     }
 
-    private void control(int index, SHome.Device device, Boolean on, Integer temperature) {
+    private void control(int index, SHome.Device device, Boolean on, Double temperature) {
         SHome connection = client;
         run(device.name + " 상태를 확인하고 있어요.", () -> connection.command(device, on, temperature),
                 confirmed -> {
@@ -811,7 +813,8 @@ public final class MainActivity extends Activity {
                         scroll.post(() -> scroll.scrollTo(0, offset));
                         message(device.name + " · sHome에서 반영을 확인했어요.", false);
                     } else {
-                        message(device.name + " · 명령 반영을 확인하지 못했어요. 새로고침하거나 월패드를 확인해 주세요.", true);
+                        String command = temperature == null ? "명령" : amount(temperature, "°C") + " 설정";
+                        message(device.name + " · " + command + " 반영을 확인하지 못했어요. 월패드를 확인해 주세요.", true);
                     }
                 });
     }

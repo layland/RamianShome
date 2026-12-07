@@ -68,7 +68,7 @@ public final class ScheduleJob extends JobService {
         boolean temperature = schedule.action.equals("temperature");
         SHome.Device result = client.command(schedule.device,
                 temperature ? null : schedule.action.equals("on"),
-                temperature ? schedule.temperature : null);
+                temperature ? (double) schedule.temperature : null);
         return result == null ? "명령 반영을 확인하지 못했어요" : "반영 확인";
     }
 
