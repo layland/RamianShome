@@ -40,10 +40,13 @@ final class ScheduleEditor {
             if (previous != null && sameDevice(device, previous.device)) selected = i;
         }
         Spinner deviceSelection = new Spinner(context);
+        boolean singleDevice = devices.size() == 1;
         deviceSelection.setAdapter(adapter(context, names.toArray(new String[0])));
         deviceSelection.setSelection(selected);
-        label(fields, "기기");
-        fields.addView(deviceSelection);
+        if (!singleDevice) {
+            label(fields, "기기");
+            fields.addView(deviceSelection);
+        }
 
         Spinner actionSelection = new Spinner(context);
         label(fields, "동작");
@@ -55,7 +58,7 @@ final class ScheduleEditor {
         degrees.setDescendantFocusability(NumberPicker.FOCUS_BLOCK_DESCENDANTS);
         fields.addView(degrees);
         int[] lastDevice = {-1};
-        deviceSelection.setOnItemSelectedListener(new Selection(position -> {
+        Selection.Handler configureActions = position -> {
             if (lastDevice[0] == position) return;
             SHome.Device device = devices.get(position);
             actionSelection.setAdapter(adapter(context, device.heating
@@ -73,7 +76,9 @@ final class ScheduleEditor {
             degrees.setValue(Math.max(device.minimum(), Math.min(40, preferred)));
             degrees.setVisibility(actionSelection.getSelectedItemPosition() == 2 ? View.VISIBLE : View.GONE);
             lastDevice[0] = position;
-        }));
+        };
+        configureActions.selected(selected);
+        if (!singleDevice) deviceSelection.setOnItemSelectedListener(new Selection(configureActions));
         actionSelection.setOnItemSelectedListener(new Selection(position ->
                 degrees.setVisibility(position == 2 ? View.VISIBLE : View.GONE)));
 
@@ -100,7 +105,9 @@ final class ScheduleEditor {
         }
         ScrollView content = new ScrollView(context);
         content.addView(fields);
-        new AlertDialog.Builder(context).setTitle(previous == null ? "예약 추가" : "예약 수정")
+        String title = (singleDevice ? devices.get(0).name + " " : "")
+                + (previous == null ? "예약 추가" : "예약 수정");
+        AlertDialog sheet = new AlertDialog.Builder(context).setTitle(title)
                 .setView(content).setNegativeButton("취소", null)
                 .setPositiveButton("저장", (dialog, which) -> {
                     int days = 0;
@@ -108,10 +115,13 @@ final class ScheduleEditor {
                         if (weekdays[i].isChecked()) days |= 1 << i;
                     }
                     int action = actionSelection.getSelectedItemPosition();
-                    save.save(devices.get(deviceSelection.getSelectedItemPosition()),
+                    int position = singleDevice ? 0 : deviceSelection.getSelectedItemPosition();
+                    if (position < 0) return;
+                    save.save(devices.get(position),
                             action == 2 ? "temperature" : action == 1 ? "off" : "on",
                             degrees.getValue(), time.getHour(), time.getMinute(), days);
-                }).show();
+                }).create();
+        MainActivity.showSheet(sheet);
     }
 
     private static ArrayAdapter<String> adapter(Context context, String[] values) {
@@ -127,7 +137,7 @@ final class ScheduleEditor {
         fields.addView(title);
     }
 
-    private static boolean sameDevice(SHome.Device a, SHome.Device b) {
+    static boolean sameDevice(SHome.Device a, SHome.Device b) {
         return a.type.equals(b.type) && a.parent.equals(b.parent) && a.address.equals(b.address);
     }
 

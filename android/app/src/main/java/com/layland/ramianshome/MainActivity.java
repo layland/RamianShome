@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.os.Build;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -36,6 +37,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -49,12 +51,15 @@ public final class MainActivity extends Activity {
     private static final int PRIMARY = 0xff0a5668;
     private static final int SOFT = 0xffe1ebf2;
     private static final int LIT = 0xffffe7ae;
+    private static final int LIGHT_ON = 0xff77530b;
     private static final int WARM = 0xffdcebf9;
     private static final int ERROR = 0xff8e3c31;
     private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
     private static final String RETRY_AT = "login_retry_at";
-    private static final String[] SECTIONS = {"기기", "홈모드", "에너지", "관리비", "예약"};
+    private static final int HOME = 0;
+    private static final int ENERGY = 2;
+    private static final int EXPENSES = 3;
     private static final int SCHEDULES = 4;
     private static final DateTimeFormatter SCHEDULE_DATE = DateTimeFormatter.ofPattern("M월 d일 HH:mm");
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -66,7 +71,9 @@ public final class MainActivity extends Activity {
     private LinearLayout content;
     private ScrollView scroll;
     private TextView status;
+    private TextView homeModeChip;
     private int page;
+    private int infoPage = ENERGY;
     private boolean busy;
     private boolean devicesLoaded;
 
@@ -191,7 +198,7 @@ public final class MainActivity extends Activity {
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
-        content = column(16);
+        content = column(page == HOME && client != null ? 12 : 16);
         scroll.addView(content, MATCH, WRAP);
         root.addView(scroll, new LinearLayout.LayoutParams(MATCH, 0, 1));
         if (client == null) {
@@ -219,11 +226,23 @@ public final class MainActivity extends Activity {
     private void header() {
         LinearLayout heading = new LinearLayout(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        heading.setPadding(dp(20), dp(8), dp(12), dp(8));
-        TextView title = text(client == null || page == 0 ? "우리집" : SECTIONS[page], 24, INK, true);
+        heading.setPadding(dp(16), dp(3), dp(8), dp(3));
+        String label = client == null || page == HOME ? "우리집" : page == SCHEDULES ? "예약" : "정보";
+        TextView title = text(label, 24, INK, true);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         heading.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1));
+        homeModeChip = null;
         if (client != null) {
+            if (page == HOME) {
+                homeModeChip = text("", 13, PRIMARY, true);
+                homeModeChip.setSingleLine(true);
+                homeModeChip.setMaxWidth(dp(104));
+                homeModeChip.setEllipsize(TextUtils.TruncateAt.END);
+                homeModeChip.setPadding(dp(9), dp(5), dp(9), dp(5));
+                homeModeChip.setBackground(background(SOFT, 12));
+                heading.addView(homeModeChip, WRAP, WRAP);
+                updateHomeModeChip();
+            }
             heading.addView(toolbarButton("새로고침", ControlIcon.REFRESH, () -> refresh()));
             heading.addView(toolbarButton("연결 설정", ControlIcon.MORE, () ->
                     new AlertDialog.Builder(this)
@@ -240,12 +259,16 @@ public final class MainActivity extends Activity {
     }
 
     private View toolbarButton(String label, int icon, Runnable action) {
+        return iconButton(label, icon, INK, Color.TRANSPARENT, action);
+    }
+
+    private ImageButton iconButton(String label, int icon, int foreground, int fill, Runnable action) {
         ImageButton control = new ImageButton(this);
         control.setContentDescription(label);
         control.setTooltipText(label);
-        control.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d), null,
+        control.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d), background(fill, 16),
                 background(Color.WHITE, 24)));
-        control.setImageDrawable(new ControlIcon(icon, INK, dp(22)));
+        control.setImageDrawable(new ControlIcon(icon, foreground, dp(22)));
         control.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         control.setOnClickListener(view -> { if (!busy) action.run(); });
         control.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -349,27 +372,22 @@ public final class MainActivity extends Activity {
     }
 
     private void renderDashboard() {
-        if (page == 0) renderDevices();
-        if (page == 1) renderHomeMode();
-        if (page == 2) renderEnergy();
-        if (page == 3) renderExpenses();
-        if (page == SCHEDULES) renderSchedules();
+        if (page == HOME) renderDevices();
+        else if (page == SCHEDULES) renderSchedules();
+        else renderInformation();
     }
 
     private void renderNavigation() {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setPadding(dp(8), dp(6), dp(8), dp(6));
         tabs.setBackgroundColor(CARD);
-        int[] icons = {ControlIcon.HOME, ControlIcon.MODE, ControlIcon.ENERGY, ControlIcon.BILL, ControlIcon.CLOCK};
-        for (int i = 0; i < SECTIONS.length; i++) {
-            final int next = i;
-            boolean selected = page == i;
-            Button tab = button(SECTIONS[i], false, view -> {
-                if (page == next) return;
-                page = next;
-                render();
-                if (page != SCHEDULES && (page == 0 ? !devicesLoaded : data[page] == null)) refresh();
-            });
+        int[] routes = {HOME, SCHEDULES, infoPage};
+        int[] icons = {ControlIcon.HOME, ControlIcon.CLOCK, ControlIcon.BILL};
+        String[] labels = {"우리집", "예약", "정보"};
+        for (int i = 0; i < routes.length; i++) {
+            final int next = routes[i];
+            boolean selected = page == next;
+            Button tab = button(labels[i], false, view -> showPage(next));
             tab.setSelected(selected);
             tab.setTextSize(12);
             tab.setTextColor(selected ? PRIMARY : MUTED);
@@ -381,10 +399,33 @@ public final class MainActivity extends Activity {
             tab.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
                     background(selected ? SOFT : CARD, 18), null));
             LinearLayout.LayoutParams dims = new LinearLayout.LayoutParams(0, WRAP, 1);
-            dims.rightMargin = i == SECTIONS.length - 1 ? 0 : dp(3);
+            dims.rightMargin = i == routes.length - 1 ? 0 : dp(3);
             tabs.addView(tab, dims);
         }
         root.addView(tabs, MATCH, WRAP);
+    }
+
+    private void showPage(int next) {
+        if (page == next) return;
+        page = next;
+        if (page == ENERGY || page == EXPENSES) infoPage = page;
+        render();
+        if (page != SCHEDULES && (page == HOME ? !devicesLoaded : data[page] == null)) refresh();
+    }
+
+    private void renderInformation() {
+        LinearLayout choices = new LinearLayout(this);
+        for (int route : new int[]{ENERGY, EXPENSES}) {
+            Button option = button(route == ENERGY ? "에너지" : "관리비", page == route,
+                    view -> showPage(route));
+            option.setSelected(page == route);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, WRAP, 1);
+            if (route == EXPENSES) params.leftMargin = dp(6);
+            choices.addView(option, params);
+        }
+        add(content, choices, 0);
+        if (page == ENERGY) renderEnergy();
+        else renderExpenses();
     }
 
     private void logout() {
@@ -409,7 +450,7 @@ public final class MainActivity extends Activity {
         }
         final int selected = page;
         final SHome connection = client;
-        if (selected == 0) {
+        if (selected == HOME) {
             final String accountOwner = owner;
             run("조명과 난방 상태를 읽고 있어요.", () -> readDevices(connection, accountOwner), refreshed -> {
                 client = refreshed.client;
@@ -422,16 +463,33 @@ public final class MainActivity extends Activity {
                 else if (!accountOwner.equals(ScheduleAccount.storedOwner(this))) {
                     message("이 기기에 로그인 상태를 저장하지 못했어요.", true);
                 }
+                refreshHomeMode(refreshed.client);
             });
             return;
         }
-        run(SECTIONS[selected] + " 정보를 읽고 있어요.", () -> {
-            if (selected == 1) return connection.homeMode();
-            if (selected == 2) return connection.energy();
+        String section = selected == ENERGY ? "에너지" : "관리비";
+        run(section + " 정보를 읽고 있어요.", () -> {
+            if (selected == ENERGY) return connection.energy();
             return connection.expenses();
         }, value -> {
             data[selected] = value;
             render();
+        });
+    }
+
+    private void refreshHomeMode(SHome connection) {
+        if (!connection.isMhps()) return;
+        worker.submit(() -> {
+            try {
+                JSONObject result = connection.homeMode();
+                runOnUiThread(() -> {
+                    if (isDestroyed() || client != connection) return;
+                    data[1] = result;
+                    updateHomeModeChip();
+                });
+            } catch (Exception ignored) {
+                // The optional home mode cannot block device controls.
+            }
         });
     }
 
@@ -512,24 +570,10 @@ public final class MainActivity extends Activity {
                 add(panel, text(scheduleDate(schedule.lastAt) + "  " + schedule.result, 13, MUTED, false), 4);
             }
             LinearLayout controls = new LinearLayout(this);
-            boolean active = schedule.enabled() || ScheduleStore.QUEUED.equals(schedule.result)
-                    || ScheduleStore.RUNNING.equals(schedule.result);
-            scheduleButton(controls, active ? "중지" : "켜기", () -> {
-                boolean pause = active;
-                ScheduleStore.setEnabled(this, schedule.id, !pause);
-                if (pause) ScheduleAlarm.cancelJob(this, schedule.id);
-                ScheduleAlarm.plan(this);
-                render();
-            });
+            scheduleButton(controls, activeSchedule(schedule) ? "중지" : "켜기",
+                    () -> toggleSchedule(schedule));
             scheduleButton(controls, "수정", () -> editSchedule(schedule));
-            scheduleButton(controls, "삭제", () -> new AlertDialog.Builder(this)
-                    .setTitle("예약을 삭제할까요?").setNegativeButton("취소", null)
-                    .setPositiveButton("삭제", (dialog, which) -> {
-                        ScheduleStore.delete(this, schedule.id);
-                        ScheduleAlarm.cancelJob(this, schedule.id);
-                        ScheduleAlarm.plan(this);
-                        render();
-                    }).show());
+            scheduleButton(controls, "삭제", () -> deleteSchedule(schedule));
             add(panel, controls, 10);
         }
     }
@@ -544,6 +588,69 @@ public final class MainActivity extends Activity {
         return Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).format(SCHEDULE_DATE);
     }
 
+    private static boolean activeSchedule(DeviceSchedule schedule) {
+        return schedule.enabled() || ScheduleStore.QUEUED.equals(schedule.result)
+                || ScheduleStore.RUNNING.equals(schedule.result);
+    }
+
+    private void toggleSchedule(DeviceSchedule schedule) {
+        boolean pause = activeSchedule(schedule);
+        ScheduleStore.setEnabled(this, schedule.id, !pause);
+        if (pause) ScheduleAlarm.cancelJob(this, schedule.id);
+        ScheduleAlarm.plan(this);
+        renderPreservingScroll();
+    }
+
+    private void deleteSchedule(DeviceSchedule schedule) {
+        new AlertDialog.Builder(this).setTitle("예약을 삭제할까요?").setNegativeButton("취소", null)
+                .setPositiveButton("삭제", (dialog, which) -> {
+                    ScheduleStore.delete(this, schedule.id);
+                    ScheduleAlarm.cancelJob(this, schedule.id);
+                    ScheduleAlarm.plan(this);
+                    renderPreservingScroll();
+                }).show();
+    }
+
+    private void openDeviceSchedules(SHome.Device device) {
+        if (!ScheduleAccount.available(this, owner) || ScheduleAccount.needsLogin(this, owner)) {
+            new AlertDialog.Builder(this).setTitle("예약 연결")
+                    .setMessage("다시 로그인할 때 자동 재로그인·예약용 계정 정보 암호화 저장을 선택해 주세요.")
+                    .setNegativeButton("취소", null)
+                    .setPositiveButton("다시 로그인", (dialog, which) -> openLogin()).show();
+            return;
+        }
+        List<SHome.Device> selected = Collections.singletonList(device);
+        List<DeviceSchedule> schedules = ScheduleStore.list(this, owner);
+        schedules.removeIf(schedule -> !ScheduleEditor.sameDevice(schedule.device, device));
+        if (schedules.isEmpty()) {
+            editSchedule(null, selected);
+            return;
+        }
+        String[] options = new String[schedules.size() + 1];
+        options[0] = "예약 추가";
+        for (int i = 0; i < schedules.size(); i++) {
+            DeviceSchedule schedule = schedules.get(i);
+            options[i + 1] = String.format(Locale.ROOT, "%02d:%02d  %s%s", schedule.hour,
+                    schedule.minute, schedule.actionLabel(), activeSchedule(schedule) ? "" : " · 중지됨");
+        }
+        AlertDialog sheet = new AlertDialog.Builder(this).setTitle(device.name + " 예약")
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) {
+                        editSchedule(null, selected);
+                        return;
+                    }
+                    DeviceSchedule schedule = schedules.get(which - 1);
+                    new AlertDialog.Builder(this).setTitle(options[which])
+                            .setItems(new String[]{"수정", activeSchedule(schedule) ? "중지" : "켜기", "삭제"},
+                                    (actions, action) -> {
+                                        if (action == 0) editSchedule(schedule, selected);
+                                        if (action == 1) toggleSchedule(schedule);
+                                        if (action == 2) deleteSchedule(schedule);
+                                    }).show();
+                }).create();
+        showSheet(sheet);
+    }
+
     private void editSchedule(DeviceSchedule previous) {
         if (devices.isEmpty()) {
             run("예약할 기기를 읽고 있어요.", client::devices, result -> {
@@ -555,7 +662,11 @@ public final class MainActivity extends Activity {
             });
             return;
         }
-        ScheduleEditor.open(this, devices, previous, (device, action, temperature, hour, minute, days) -> {
+        editSchedule(previous, devices);
+    }
+
+    private void editSchedule(DeviceSchedule previous, List<SHome.Device> choices) {
+        ScheduleEditor.open(this, choices, previous, (device, action, temperature, hour, minute, days) -> {
             int id = previous == null ? ScheduleStore.newId(this) : previous.id;
             DeviceSchedule schedule = new DeviceSchedule(id, owner, device, hour, minute, days, action, temperature);
             if (previous == null || previous.enabled()) {
@@ -569,9 +680,26 @@ public final class MainActivity extends Activity {
             ScheduleStore.put(this, schedule);
             if (previous != null) ScheduleAlarm.cancelJob(this, id);
             ScheduleAlarm.plan(this);
-            render();
-            message("예약을 저장했어요. " + scheduleDate(schedule.nextAt), false);
+            renderPreservingScroll();
+            String next = schedule.enabled() ? " " + scheduleDate(schedule.nextAt) : "";
+            message("예약을 저장했어요." + next, false);
         });
+    }
+
+    private void renderPreservingScroll() {
+        int offset = scroll.getScrollY();
+        render();
+        ScrollView updated = scroll;
+        updated.post(() -> updated.scrollTo(0, offset));
+    }
+
+    static void showSheet(AlertDialog dialog) {
+        dialog.show();
+        android.view.Window window = dialog.getWindow();
+        if (window != null) {
+            window.setGravity(Gravity.BOTTOM);
+            window.setLayout(MATCH, WRAP);
+        }
     }
 
     private <T> void run(String starting, Job<T> job, Done<T> done) {
@@ -633,6 +761,7 @@ public final class MainActivity extends Activity {
         }
         List<Integer> lights = new ArrayList<>();
         List<Integer> heating = new ArrayList<>();
+        List<DeviceSchedule> schedules = ScheduleStore.list(this, owner);
         for (int index = 0; index < devices.size(); index++) {
             (devices.get(index).heating ? heating : lights).add(index);
         }
@@ -644,37 +773,39 @@ public final class MainActivity extends Activity {
                 LinearLayout row = new LinearLayout(this);
                 for (int column = 0; column < columns; column++) {
                     int position = offset + column;
-                    View tile = position < lights.size() ? lightTile(lights.get(position)) : new View(this);
+                    View tile = position < lights.size() ? lightTile(lights.get(position), schedules) : new View(this);
                     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, MATCH, 1);
-                    if (column > 0) params.leftMargin = dp(8);
+                    if (column > 0) params.leftMargin = dp(6);
                     row.addView(tile, params);
                 }
-                add(content, row, 8);
+                add(content, row, 6);
             }
         }
         if (!heating.isEmpty()) {
-            sectionTitle("난방", lights.isEmpty() ? 0 : 20);
-            for (int index : heating) renderHeating(index);
+            sectionTitle("난방", lights.isEmpty() ? 0 : 13);
+            for (int index : heating) renderHeating(index, schedules);
         }
     }
 
     private void sectionTitle(String title, int top) {
-        TextView heading = text(title, 21, INK, true);
+        TextView heading = text(title, 18, INK, true);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         add(content, heading, top);
     }
 
-    private View lightTile(int index) {
+    private View lightTile(int index, List<DeviceSchedule> schedules) {
         SHome.Device device = devices.get(index);
-        LinearLayout tile = column(12);
-        tile.setBackground(background(Boolean.TRUE.equals(device.on) ? LIT : CARD, 20));
-        TextView name = text(device.name, 16, INK, true);
-        name.setCompoundDrawablePadding(dp(6));
-        name.setCompoundDrawables(new ControlIcon(ControlIcon.LIGHT, INK, dp(20)), null, null, null);
-        add(tile, name, 0);
-        add(tile, text(powerLabel(device), 13, MUTED, false), 3);
-        tile.addView(new View(this), new LinearLayout.LayoutParams(MATCH, 0, 1));
-        add(tile, powerControls(index, device), 8);
+        LinearLayout tile = new LinearLayout(this);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setMinimumHeight(dp(58));
+        tile.setPadding(dp(9), dp(3), dp(2), dp(3));
+        tile.setBackground(background(Boolean.TRUE.equals(device.on) ? LIT : CARD, 16));
+        TextView name = text(device.name, 14, INK, true);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        tile.addView(name, new LinearLayout.LayoutParams(0, WRAP, 1));
+        tile.addView(powerButton(index, device));
+        tile.addView(scheduleIcon(device, schedules));
         return tile;
     }
 
@@ -682,62 +813,84 @@ public final class MainActivity extends Activity {
         return device.on == null ? "상태 확인 안 됨" : device.on ? "켜짐" : "꺼짐";
     }
 
-    private LinearLayout powerControls(int index, SHome.Device device) {
-        LinearLayout controls = new LinearLayout(this);
-        if (device.on == null || !device.on) addPowerButton(controls, index, device, true);
-        if (device.on == null || device.on) addPowerButton(controls, index, device, false);
-        return controls;
+    private View powerButton(int index, SHome.Device device) {
+        boolean on = Boolean.TRUE.equals(device.on);
+        String action = device.on == null ? "전원 선택" : on ? "끄기" : "켜기";
+        ImageButton control = iconButton(device.name + " " + powerLabel(device) + ", " + action,
+                device.on == null ? ControlIcon.HELP : ControlIcon.POWER, on ? Color.WHITE : INK,
+                on ? (device.heating ? PRIMARY : LIGHT_ON) : SOFT, () -> {
+                    if (device.on == null) {
+                        new AlertDialog.Builder(this).setTitle(device.name + " 전원")
+                                .setItems(new String[]{"켜기", "끄기"},
+                                        (dialog, which) -> control(index, device, which == 0, null)).show();
+                    } else {
+                        control(index, device, !on, null);
+                    }
+                });
+        control.setSelected(on);
+        return control;
     }
 
-    private void addPowerButton(LinearLayout row, int index, SHome.Device device, boolean on) {
-        String label = on ? "켜기" : "끄기";
-        Button control = button(label, on, view -> control(index, device, on, null));
-        control.setContentDescription(device.name + " " + label);
-        control.setPadding(dp(3), 0, dp(3), 0);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, WRAP, 1);
-        if (row.getChildCount() != 0) params.leftMargin = dp(4);
-        row.addView(control, params);
+    private View scheduleIcon(SHome.Device device, List<DeviceSchedule> schedules) {
+        boolean active = schedules.stream().anyMatch(schedule -> activeSchedule(schedule)
+                && ScheduleEditor.sameDevice(schedule.device, device));
+        return iconButton(device.name + (active ? " 예약 있음, 예약 열기" : " 예약"),
+                ControlIcon.CLOCK, active ? PRIMARY : MUTED, Color.TRANSPARENT,
+                () -> openDeviceSchedules(device));
     }
 
-    private void renderHeating(int index) {
+    private void renderHeating(int index, List<DeviceSchedule> schedules) {
         SHome.Device device = devices.get(index);
-        LinearLayout panel = card(content, 8);
-        panel.setBackground(background(Boolean.TRUE.equals(device.on) ? WARM : CARD, 22));
+        LinearLayout panel = column(0);
+        panel.setPadding(dp(9), dp(1), dp(5), dp(3));
+        panel.setBackground(background(Boolean.TRUE.equals(device.on) ? WARM : CARD, 16));
+        add(content, panel, 6);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout name = column(0);
-        add(name, text(device.name, 18, INK, true), 0);
-        add(name, text(powerLabel(device), 13, MUTED, false), 2);
+        TextView name = text(device.name, 16, INK, true);
         top.addView(name, new LinearLayout.LayoutParams(0, WRAP, 1));
-        if (device.on == null) {
-            add(panel, top, 0);
-            add(panel, powerControls(index, device), 7);
-        } else {
-            Button power = button(device.on ? "끄기" : "켜기", !device.on,
-                    view -> control(index, device, !device.on, null));
-            power.setContentDescription(device.name + (device.on ? " 끄기" : " 켜기"));
-            top.addView(power, WRAP, WRAP);
-            add(panel, top, 0);
-        }
-        LinearLayout temperatures = new LinearLayout(this);
-        temperatures.setGravity(Gravity.CENTER_VERTICAL);
-        boolean stacked = getResources().getConfiguration().screenWidthDp < 340
-                || getResources().getConfiguration().fontScale > 1.2f;
-        if (stacked) temperatures.setOrientation(LinearLayout.VERTICAL);
+        float fontScale = getResources().getConfiguration().fontScale;
+        int width = getResources().getConfiguration().screenWidthDp;
+        boolean singleRow = width >= 476 && fontScale <= 1.15f;
+        boolean stacked = width < 310 || fontScale > 1.35f;
         LinearLayout current = column(0);
-        add(current, text("현재 온도", 12, MUTED, true), 0);
-        add(current, text(device.current == null ? "—" : amount(device.current, "°C"), 23, INK, true), 2);
-        if (stacked) add(temperatures, current, 0);
-        else temperatures.addView(current, new LinearLayout.LayoutParams(0, WRAP, 1));
-        LinearLayout setting = column(0);
-        add(setting, text("희망 온도", 12, MUTED, true), 0);
-        if (stacked) add(temperatures, setting, 9);
-        else temperatures.addView(setting, WRAP, WRAP);
-        add(panel, temperatures, 14);
-        temperatureControl(setting, panel, index, device);
+        add(current, text("현재", 11, MUTED, true), 0);
+        String reading = device.current == null ? "—" : amount(device.current, "") + "°";
+        TextView currentValue = text(reading, 19, INK, true);
+        currentValue.setContentDescription(device.name + " 현재 온도 " + reading);
+        add(current, currentValue, 0);
+        TextView targetLabel = text("희망", 11, MUTED, true);
+        if (!stacked) {
+            LinearLayout.LayoutParams currentSize = new LinearLayout.LayoutParams(WRAP, WRAP);
+            currentSize.rightMargin = dp(7);
+            top.addView(current, currentSize);
+        }
+        View stepper = temperatureControl(index, device);
+        if (singleRow) {
+            LinearLayout setting = column(0);
+            targetLabel.setGravity(Gravity.CENTER);
+            add(setting, targetLabel, 0);
+            add(setting, stepper, 0);
+            top.addView(setting, WRAP, WRAP);
+        }
+        top.addView(powerButton(index, device));
+        top.addView(scheduleIcon(device, schedules));
+        add(panel, top, 0);
+        if (singleRow) return;
+        if (stacked) {
+            add(panel, current, 4);
+            add(panel, targetLabel, 4);
+            add(panel, stepper, 0);
+        } else {
+            LinearLayout setting = new LinearLayout(this);
+            setting.setGravity(Gravity.CENTER_VERTICAL);
+            setting.addView(targetLabel, new LinearLayout.LayoutParams(0, WRAP, 1));
+            setting.addView(stepper, WRAP, WRAP);
+            add(panel, setting, 0);
+        }
     }
 
-    private void temperatureControl(LinearLayout setting, LinearLayout panel, int index, SHome.Device device) {
+    private View temperatureControl(int index, SHome.Device device) {
         LinearLayout stepper = new LinearLayout(this);
         double actual = device.target == null ? -1 : device.target;
         int minSteps = 2 * device.minimum();
@@ -745,13 +898,17 @@ public final class MainActivity extends Activity {
         double baseline = actual >= 0 ? actual : device.current == null ? 22 : device.current;
         int start = Math.max(minSteps, Math.min(maxSteps, (int) Math.round(baseline * 2)));
         int[] steps = {-1};
-        Button apply = button("온도 적용", true, view -> control(index, device, null, steps[0] / 2.0));
-        apply.setContentDescription(device.name + " 희망 온도 적용");
-        Button minus = button("−", false, view -> {});
-        minus.setContentDescription(device.name + " 희망 온도 낮추기");
-        Button plus = button("+", false, view -> {});
-        plus.setContentDescription(device.name + " 희망 온도 높이기");
+        ImageButton apply = iconButton(device.name + " 희망 온도 적용", ControlIcon.CHECK,
+                Color.WHITE, PRIMARY, () -> control(index, device, null, steps[0] / 2.0));
+        ImageButton minus = iconButton(device.name + " 희망 온도 낮추기", ControlIcon.MINUS,
+                INK, SOFT, () -> {});
+        ImageButton plus = iconButton(device.name + " 희망 온도 높이기", ControlIcon.PLUS,
+                INK, SOFT, () -> {});
         Button value = button("", false, view -> {});
+        value.setPadding(dp(4), 0, dp(4), 0);
+        value.setMinWidth(dp(48));
+        value.setMinimumWidth(dp(48));
+        value.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         Runnable update = () -> {
             double draft = steps[0] < 0 ? -1 : steps[0] / 2.0;
             double display = draft < 0 ? actual : draft;
@@ -785,21 +942,24 @@ public final class MainActivity extends Activity {
             picker.setWrapSelectorWheel(false);
             picker.setValue(steps[0] < 0 ? start : steps[0]);
             picker.setDescendantFocusability(NumberPicker.FOCUS_BLOCK_DESCENDANTS);
-            new AlertDialog.Builder(this).setTitle("희망 온도 (0.5°C 단위)").setView(picker)
+            AlertDialog sheet = new AlertDialog.Builder(this).setTitle("희망 온도 (0.5°C 단위)").setView(picker)
                     .setNegativeButton("취소", null)
                     .setPositiveButton("선택", (dialog, which) -> {
                         steps[0] = picker.getValue();
                         update.run();
-                    }).show();
+                    }).create();
+            showSheet(sheet);
         });
-        stepper.addView(minus, dp(48), WRAP);
+        stepper.addView(minus);
         LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(WRAP, WRAP);
-        middle.setMargins(dp(4), 0, dp(4), 0);
+        middle.setMargins(dp(2), 0, dp(2), 0);
         stepper.addView(value, middle);
-        stepper.addView(plus, dp(48), WRAP);
-        add(setting, stepper, 2);
-        add(panel, apply, 10);
+        stepper.addView(plus);
+        LinearLayout.LayoutParams applySize = new LinearLayout.LayoutParams(dp(48), dp(48));
+        applySize.leftMargin = dp(2);
+        stepper.addView(apply, applySize);
         update.run();
+        return stepper;
     }
 
     private void control(int index, SHome.Device device, Boolean on, Double temperature) {
@@ -808,9 +968,7 @@ public final class MainActivity extends Activity {
                 confirmed -> {
                     if (confirmed != null) {
                         devices.set(index, confirmed);
-                        int offset = scroll.getScrollY();
-                        render();
-                        scroll.post(() -> scroll.scrollTo(0, offset));
+                        renderPreservingScroll();
                         message(device.name + " · sHome에서 반영을 확인했어요.", false);
                     } else {
                         String command = temperature == null ? "명령" : amount(temperature, "°C") + " 설정";
@@ -819,18 +977,22 @@ public final class MainActivity extends Activity {
                 });
     }
 
-    private void renderHomeMode() {
-        LinearLayout panel = card(content, 15);
-        add(panel, text("현재 홈모드", 20, INK, true), 0);
+    private void updateHomeModeChip() {
+        if (homeModeChip == null) return;
         JSONObject info = data[1];
-        if (info == null) return;
-        String state = SHome.field(info, "state");
         String name = "";
-        for (JSONObject option : SHome.rows(info, "modeList")) {
-            if (SHome.field(option, "code").equals(state)) name = SHome.field(option, "name");
+        if (info != null) {
+            String state = SHome.field(info, "state");
+            for (JSONObject option : SHome.rows(info, "modeList")) {
+                if (!state.isEmpty() && SHome.field(option, "code").equals(state)) {
+                    name = SHome.field(option, "name");
+                    break;
+                }
+            }
         }
-        add(panel, text(name.isEmpty() ? "이 세대에서 홈모드 상태를 받지 못했어요." : name,
-                name.isEmpty() ? 15 : 27, INK, !name.isEmpty()), 7);
+        homeModeChip.setText(name);
+        homeModeChip.setContentDescription("현재 홈모드 " + name);
+        homeModeChip.setVisibility(name.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private static String amount(double amount, String unit) {

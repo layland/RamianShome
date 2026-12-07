@@ -9,7 +9,8 @@ import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 
 final class ControlIcon extends Drawable {
-    static final int HOME = 0, MODE = 1, ENERGY = 2, BILL = 3, REFRESH = 4, MORE = 5, LIGHT = 6, CLOCK = 7;
+    static final int HOME = 0, BILL = 1, REFRESH = 2, MORE = 3, CLOCK = 4;
+    static final int POWER = 5, HELP = 6, CHECK = 7, MINUS = 8, PLUS = 9;
     private final int icon;
     private final int size;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -38,13 +39,6 @@ final class ControlIcon extends Drawable {
                 line(canvas, 3, 11, 12, 4, 21, 11);
                 line(canvas, 5, 10, 5, 20, 10, 20, 10, 15, 14, 15, 14, 20, 19, 20, 19, 10);
                 break;
-            case MODE:
-                canvas.drawRoundRect(5, 3, 19, 21, 2, 2, paint);
-                canvas.drawCircle(14, 12, 1, paint);
-                break;
-            case ENERGY:
-                line(canvas, 13, 3, 5, 13, 11, 13, 10, 21, 19, 10, 13, 10, 13, 3);
-                break;
             case BILL:
                 line(canvas, 6, 4, 18, 4, 18, 21, 15, 19, 12, 21, 9, 19, 6, 21, 6, 4);
                 line(canvas, 9, 9, 15, 9);
@@ -54,14 +48,28 @@ final class ControlIcon extends Drawable {
                 canvas.drawArc(4, 4, 20, 20, 45, 290, false, paint);
                 line(canvas, 20, 4, 20, 8, 16, 8);
                 break;
-            case LIGHT:
-                canvas.drawArc(6, 3, 18, 15, 130, 280, false, paint);
-                line(canvas, 7, 13, 9, 16, 9, 18, 15, 18, 15, 16, 17, 13);
-                line(canvas, 10, 21, 14, 21);
-                break;
             case CLOCK:
                 canvas.drawCircle(12, 12, 8.5f, paint);
                 line(canvas, 12, 7, 12, 12, 15.5f, 14);
+                break;
+            case POWER:
+                canvas.drawArc(4.5f, 4.5f, 19.5f, 19.5f, -50, 280, false, paint);
+                line(canvas, 12, 3, 12, 11);
+                break;
+            case HELP:
+                canvas.drawCircle(12, 12, 8.5f, paint);
+                line(canvas, 9, 9, 10.5f, 7.5f, 13.8f, 7.5f, 15, 9, 15, 10.5f, 12, 13);
+                canvas.drawPoint(12, 16.5f, paint);
+                break;
+            case CHECK:
+                line(canvas, 5, 12, 10, 17, 19, 7);
+                break;
+            case MINUS:
+                line(canvas, 7, 12, 17, 12);
+                break;
+            case PLUS:
+                line(canvas, 7, 12, 17, 12);
+                line(canvas, 12, 7, 12, 17);
                 break;
             case MORE:
                 paint.setStyle(Paint.Style.FILL);
