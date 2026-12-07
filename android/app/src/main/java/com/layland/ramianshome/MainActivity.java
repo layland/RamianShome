@@ -1,11 +1,14 @@
 package com.layland.ramianshome;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.os.Build;
 import android.text.InputType;
@@ -15,7 +18,9 @@ import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.NumberPicker;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -30,12 +35,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int BACKGROUND = 0xfff2f3ed;
-    private static final int CARD = 0xfffffefa;
-    private static final int INK = 0xff202b22;
-    private static final int MUTED = 0xff536153;
-    private static final int GREEN = 0xff273e2e;
-    private static final int LIME = 0xffe5edcc;
+    private static final int BACKGROUND = 0xffedf2f6;
+    private static final int CARD = 0xffffffff;
+    private static final int INK = 0xff172834;
+    private static final int MUTED = 0xff475d6a;
+    private static final int PRIMARY = 0xff0a5668;
+    private static final int SOFT = 0xffe1ebf2;
+    private static final int LIT = 0xffffe7ae;
+    private static final int WARM = 0xffdcebf9;
     private static final int ERROR = 0xff8e3c31;
     private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
@@ -47,6 +54,7 @@ public final class MainActivity extends Activity {
     private SHome client;
     private LinearLayout root;
     private LinearLayout content;
+    private ScrollView scroll;
     private TextView status;
     private int page;
     private boolean busy;
@@ -67,6 +75,11 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         worker.shutdownNow();
         super.onDestroy();
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (client != null && !busy) render();
     }
 
     private int dp(int value) {
@@ -106,7 +119,8 @@ public final class MainActivity extends Activity {
         result.setMinHeight(dp(48));
         result.setMinimumHeight(dp(48));
         result.setPadding(dp(10), 0, dp(10), 0);
-        result.setBackground(background(primary ? GREEN : LIME, 13));
+        result.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
+                background(primary ? PRIMARY : SOFT, 16), null));
         result.setEnabled(!busy);
         result.setOnClickListener(view -> { if (!busy) action.onClick(view); });
         return result;
@@ -123,19 +137,25 @@ public final class MainActivity extends Activity {
                 return insets;
             });
         }
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        content = column(20);
-        scroll.addView(content, MATCH, WRAP);
-        root.addView(scroll, MATCH, MATCH);
-        setContentView(root);
         header();
         status = text("", 14, MUTED, false);
+        status.setPadding(dp(20), dp(8), dp(20), dp(8));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setVisibility(View.GONE);
-        add(content, status, 12);
-        if (client == null) renderLogin();
-        else renderDashboard();
+        add(root, status, 0);
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        content = column(16);
+        scroll.addView(content, MATCH, WRAP);
+        root.addView(scroll, new LinearLayout.LayoutParams(MATCH, 0, 1));
+        if (client == null) {
+            renderLogin();
+        } else {
+            renderDashboard();
+            renderNavigation();
+        }
+        setContentView(root);
     }
 
     private void add(LinearLayout parent, View view, int top) {
@@ -152,10 +172,37 @@ public final class MainActivity extends Activity {
     }
 
     private void header() {
-        LinearLayout heading = column(16);
-        heading.setBackground(background(GREEN, 20));
-        content.addView(heading, MATCH, WRAP);
-        add(heading, text("우리집", 24, Color.WHITE, true), 0);
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setPadding(dp(20), dp(8), dp(12), dp(8));
+        TextView title = text(client == null || page == 0 ? "우리집" : SECTIONS[page], 24, INK, true);
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+        heading.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1));
+        if (client != null) {
+            heading.addView(toolbarButton("새로고침", ControlIcon.REFRESH, () -> refresh()));
+            heading.addView(toolbarButton("연결 설정", ControlIcon.MORE, () ->
+                    new AlertDialog.Builder(this)
+                            .setItems(new String[]{"연결 해제"}, (dialog, which) ->
+                                    new AlertDialog.Builder(this).setTitle("sHome 연결을 해제할까요?")
+                                            .setNegativeButton("취소", null)
+                                            .setPositiveButton("연결 해제", (confirm, choice) -> logout())
+                                            .show())
+                            .show()));
+        }
+        root.addView(heading, MATCH, WRAP);
+    }
+
+    private View toolbarButton(String label, int icon, Runnable action) {
+        ImageButton control = new ImageButton(this);
+        control.setContentDescription(label);
+        control.setTooltipText(label);
+        control.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d), null,
+                background(Color.WHITE, 24)));
+        control.setImageDrawable(new ControlIcon(icon, INK, dp(22)));
+        control.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        control.setOnClickListener(view -> { if (!busy) action.run(); });
+        control.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        return control;
     }
 
     private EditText input(String hint, int type) {
@@ -229,31 +276,41 @@ public final class MainActivity extends Activity {
     }
 
     private void renderDashboard() {
-        LinearLayout tabs = new LinearLayout(this);
-        for (int i = 0; i < SECTIONS.length; i++) {
-            final int next = i;
-            Button tab = button(SECTIONS[i], page == i, view -> {
-                page = next;
-                render();
-                if (page == 0 ? !devicesLoaded : data[page] == null) refresh();
-            });
-            tab.setSelected(page == i);
-            LinearLayout.LayoutParams dims = new LinearLayout.LayoutParams(0, WRAP, 1);
-            dims.rightMargin = i == SECTIONS.length - 1 ? 0 : dp(5);
-            tabs.addView(tab, dims);
-        }
-        add(content, tabs, 12);
         if (page == 0) renderDevices();
         if (page == 1) renderHomeMode();
         if (page == 2) renderEnergy();
         if (page == 3) renderExpenses();
-        LinearLayout tools = new LinearLayout(this);
-        tools.setGravity(Gravity.END);
-        tools.addView(button("새로고침", false, view -> refresh()));
-        LinearLayout.LayoutParams logout = new LinearLayout.LayoutParams(WRAP, WRAP);
-        logout.leftMargin = dp(8);
-        tools.addView(button("연결 해제", false, view -> logout()), logout);
-        add(content, tools, 16);
+    }
+
+    private void renderNavigation() {
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setPadding(dp(8), dp(6), dp(8), dp(6));
+        tabs.setBackgroundColor(CARD);
+        int[] icons = {ControlIcon.HOME, ControlIcon.MODE, ControlIcon.ENERGY, ControlIcon.BILL};
+        for (int i = 0; i < SECTIONS.length; i++) {
+            final int next = i;
+            boolean selected = page == i;
+            Button tab = button(SECTIONS[i], false, view -> {
+                if (page == next) return;
+                page = next;
+                render();
+                if (page == 0 ? !devicesLoaded : data[page] == null) refresh();
+            });
+            tab.setSelected(selected);
+            tab.setTextSize(12);
+            tab.setTextColor(selected ? PRIMARY : MUTED);
+            tab.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
+            tab.setPadding(dp(2), dp(8), dp(2), dp(5));
+            tab.setCompoundDrawablePadding(dp(3));
+            tab.setCompoundDrawables(null, new ControlIcon(icons[i], selected ? PRIMARY : MUTED, dp(20)),
+                    null, null);
+            tab.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
+                    background(selected ? SOFT : CARD, 18), null));
+            LinearLayout.LayoutParams dims = new LinearLayout.LayoutParams(0, WRAP, 1);
+            dims.rightMargin = i == SECTIONS.length - 1 ? 0 : dp(3);
+            tabs.addView(tab, dims);
+        }
+        root.addView(tabs, MATCH, WRAP);
     }
 
     private void logout() {
@@ -342,51 +399,167 @@ public final class MainActivity extends Activity {
             add(card(content, 13), text(devicesLoaded ? "조회된 조명이나 난방 기기가 없어요."
                     : "기기 목록을 조회해 주세요.", 15, MUTED, false), 0);
         }
-        for (boolean heating : new boolean[]{false, true}) {
-            if (devices.stream().noneMatch(device -> device.heating == heating)) continue;
-            add(content, text(heating ? "난방" : "조명", 20, INK, true), 18);
-            for (int index = 0; index < devices.size(); index++) {
-                SHome.Device device = devices.get(index);
-                if (device.heating == heating) renderDevice(index, device);
+        List<Integer> lights = new ArrayList<>();
+        List<Integer> heating = new ArrayList<>();
+        for (int index = 0; index < devices.size(); index++) {
+            (devices.get(index).heating ? heating : lights).add(index);
+        }
+        if (!lights.isEmpty()) {
+            sectionTitle("조명", 0);
+            int columns = getResources().getConfiguration().screenWidthDp >= 360
+                    && getResources().getConfiguration().fontScale <= 1.15f && lights.size() > 1 ? 2 : 1;
+            for (int offset = 0; offset < lights.size(); offset += columns) {
+                LinearLayout row = new LinearLayout(this);
+                for (int column = 0; column < columns; column++) {
+                    int position = offset + column;
+                    View tile = position < lights.size() ? lightTile(lights.get(position)) : new View(this);
+                    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, MATCH, 1);
+                    if (column > 0) params.leftMargin = dp(8);
+                    row.addView(tile, params);
+                }
+                add(content, row, 8);
             }
+        }
+        if (!heating.isEmpty()) {
+            sectionTitle("난방", lights.isEmpty() ? 0 : 20);
+            for (int index : heating) renderHeating(index);
         }
     }
 
-    private void renderDevice(int index, SHome.Device device) {
-        LinearLayout card = card(content, 8);
-        add(card, text(device.name, 18, INK, true), 0);
-        String state = device.on == null ? "전원 상태 확인 안 됨" : device.on ? "켜짐" : "꺼짐";
-        if (device.heating && device.current != null) state += " · 현재 " + amount(device.current, "°C");
-        add(card, text(state, 14, MUTED, false), 4);
+    private void sectionTitle(String title, int top) {
+        TextView heading = text(title, 21, INK, true);
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        add(content, heading, top);
+    }
+
+    private View lightTile(int index) {
+        SHome.Device device = devices.get(index);
+        LinearLayout tile = column(12);
+        tile.setBackground(background(Boolean.TRUE.equals(device.on) ? LIT : CARD, 20));
+        TextView name = text(device.name, 16, INK, true);
+        name.setCompoundDrawablePadding(dp(6));
+        name.setCompoundDrawables(new ControlIcon(ControlIcon.LIGHT, INK, dp(20)), null, null, null);
+        add(tile, name, 0);
+        add(tile, text(powerLabel(device), 13, MUTED, false), 3);
+        tile.addView(new View(this), new LinearLayout.LayoutParams(MATCH, 0, 1));
+        add(tile, powerControls(index, device), 8);
+        return tile;
+    }
+
+    private static String powerLabel(SHome.Device device) {
+        return device.on == null ? "상태 확인 안 됨" : device.on ? "켜짐" : "꺼짐";
+    }
+
+    private LinearLayout powerControls(int index, SHome.Device device) {
         LinearLayout controls = new LinearLayout(this);
-        if (device.on == null || !device.on) {
-            controls.addView(button("켜기", true, view -> control(index, device, true, null)));
+        if (device.on == null || !device.on) addPowerButton(controls, index, device, true);
+        if (device.on == null || device.on) addPowerButton(controls, index, device, false);
+        return controls;
+    }
+
+    private void addPowerButton(LinearLayout row, int index, SHome.Device device, boolean on) {
+        String label = on ? "켜기" : "끄기";
+        Button control = button(label, on, view -> control(index, device, on, null));
+        control.setContentDescription(device.name + " " + label);
+        control.setPadding(dp(3), 0, dp(3), 0);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, WRAP, 1);
+        if (row.getChildCount() != 0) params.leftMargin = dp(4);
+        row.addView(control, params);
+    }
+
+    private void renderHeating(int index) {
+        SHome.Device device = devices.get(index);
+        LinearLayout panel = card(content, 8);
+        panel.setBackground(background(Boolean.TRUE.equals(device.on) ? WARM : CARD, 22));
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout name = column(0);
+        add(name, text(device.name, 18, INK, true), 0);
+        add(name, text(powerLabel(device), 13, MUTED, false), 2);
+        top.addView(name, new LinearLayout.LayoutParams(0, WRAP, 1));
+        if (device.on == null) {
+            add(panel, top, 0);
+            add(panel, powerControls(index, device), 7);
+        } else {
+            Button power = button(device.on ? "끄기" : "켜기", !device.on,
+                    view -> control(index, device, !device.on, null));
+            power.setContentDescription(device.name + (device.on ? " 끄기" : " 켜기"));
+            top.addView(power, WRAP, WRAP);
+            add(panel, top, 0);
         }
-        if (device.on == null || device.on) {
-            controls.addView(button("끄기", false, view -> control(index, device, false, null)));
-        }
-        add(card, controls, 9);
-        if (device.heating) {
-            LinearLayout setting = new LinearLayout(this);
-            setting.setGravity(Gravity.CENTER_VERTICAL);
-            EditText temperature = input("희망 온도", InputType.TYPE_CLASS_NUMBER);
-            temperature.setContentDescription(device.name + " 희망 온도");
-            if (device.target != null) temperature.setText(String.valueOf(device.target.intValue()));
-            setting.addView(temperature, new LinearLayout.LayoutParams(0, WRAP, 1));
-            Button save = button("온도 적용", false, view -> {
-                try {
-                    int degrees = Integer.parseInt(temperature.getText().toString());
-                    if (degrees < device.minimum() || degrees > 40) throw new NumberFormatException();
-                    control(index, device, null, degrees);
-                } catch (NumberFormatException ignored) {
-                    message(device.minimum() + "~40°C 사이의 온도를 입력해 주세요.", true);
-                }
-            });
-            LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(WRAP, WRAP);
-            saveParams.leftMargin = dp(8);
-            setting.addView(save, saveParams);
-            add(card, setting, 9);
-        }
+        LinearLayout temperatures = new LinearLayout(this);
+        temperatures.setGravity(Gravity.CENTER_VERTICAL);
+        boolean stacked = getResources().getConfiguration().screenWidthDp < 340
+                || getResources().getConfiguration().fontScale > 1.2f;
+        if (stacked) temperatures.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout current = column(0);
+        add(current, text("현재 온도", 12, MUTED, true), 0);
+        add(current, text(device.current == null ? "—" : amount(device.current, "°C"), 23, INK, true), 2);
+        if (stacked) add(temperatures, current, 0);
+        else temperatures.addView(current, new LinearLayout.LayoutParams(0, WRAP, 1));
+        LinearLayout setting = column(0);
+        add(setting, text("희망 온도", 12, MUTED, true), 0);
+        if (stacked) add(temperatures, setting, 9);
+        else temperatures.addView(setting, WRAP, WRAP);
+        add(panel, temperatures, 14);
+        temperatureControl(setting, panel, index, device);
+    }
+
+    private void temperatureControl(LinearLayout setting, LinearLayout panel, int index, SHome.Device device) {
+        LinearLayout stepper = new LinearLayout(this);
+        int actual = device.target == null ? -1 : device.target.intValue();
+        int start = Math.max(device.minimum(), Math.min(40,
+                device.current == null ? 22 : (int) Math.round(device.current)));
+        int[] degrees = {actual};
+        Button apply = button("온도 적용", true, view -> control(index, device, null, degrees[0]));
+        apply.setContentDescription(device.name + " 희망 온도 적용");
+        Button minus = button("−", false, view -> {});
+        minus.setContentDescription(device.name + " 희망 온도 1도 낮추기");
+        Button plus = button("+", false, view -> {});
+        plus.setContentDescription(device.name + " 희망 온도 1도 높이기");
+        Button value = button("", false, view -> {});
+        Runnable update = () -> {
+            int draft = degrees[0];
+            value.setText(draft < 0 ? "—" : draft + "°");
+            value.setContentDescription(device.name + " 희망 온도 선택, " + (draft < 0 ? "미설정" : draft + "도"));
+            minus.setEnabled(draft < 0 || draft > device.minimum());
+            plus.setEnabled(draft < 0 || draft < 40);
+            apply.setVisibility(draft >= device.minimum() && draft <= 40 && draft != actual
+                    ? View.VISIBLE : View.GONE);
+        };
+        minus.setOnClickListener(view -> {
+            if (busy) return;
+            degrees[0] = Math.max(device.minimum(), (degrees[0] < 0 ? start : degrees[0]) - 1);
+            update.run();
+        });
+        plus.setOnClickListener(view -> {
+            if (busy) return;
+            degrees[0] = Math.min(40, (degrees[0] < 0 ? start : degrees[0]) + 1);
+            update.run();
+        });
+        value.setOnClickListener(view -> {
+            if (busy) return;
+            NumberPicker picker = new NumberPicker(this);
+            picker.setMinValue(device.minimum());
+            picker.setMaxValue(40);
+            picker.setWrapSelectorWheel(false);
+            picker.setValue(degrees[0] < 0 ? start : degrees[0]);
+            picker.setDescendantFocusability(NumberPicker.FOCUS_BLOCK_DESCENDANTS);
+            new AlertDialog.Builder(this).setTitle("희망 온도 (°C)").setView(picker)
+                    .setNegativeButton("취소", null)
+                    .setPositiveButton("선택", (dialog, which) -> {
+                        degrees[0] = picker.getValue();
+                        update.run();
+                    }).show();
+        });
+        stepper.addView(minus, dp(48), WRAP);
+        LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(WRAP, WRAP);
+        middle.setMargins(dp(4), 0, dp(4), 0);
+        stepper.addView(value, middle);
+        stepper.addView(plus, dp(48), WRAP);
+        add(setting, stepper, 2);
+        add(panel, apply, 10);
+        update.run();
     }
 
     private void control(int index, SHome.Device device, Boolean on, Integer temperature) {
@@ -395,7 +568,9 @@ public final class MainActivity extends Activity {
                 confirmed -> {
                     if (confirmed != null) {
                         devices.set(index, confirmed);
+                        int offset = scroll.getScrollY();
                         render();
+                        scroll.post(() -> scroll.scrollTo(0, offset));
                         message(device.name + " · sHome에서 반영을 확인했어요.", false);
                     } else {
                         message(device.name + " · 명령 반영을 확인하지 못했어요. 새로고침하거나 월패드를 확인해 주세요.", true);
