@@ -2,6 +2,7 @@ package com.layland.ramianshome;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -9,14 +10,17 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
@@ -28,6 +32,9 @@ import org.json.JSONObject;
 
 import java.security.SecureRandom;
 import java.text.NumberFormat;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -47,11 +54,14 @@ public final class MainActivity extends Activity {
     private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
     private static final String RETRY_AT = "login_retry_at";
-    private static final String[] SECTIONS = {"기기", "홈모드", "에너지", "관리비"};
+    private static final String[] SECTIONS = {"기기", "홈모드", "에너지", "관리비", "예약"};
+    private static final int SCHEDULES = 4;
+    private static final DateTimeFormatter SCHEDULE_DATE = DateTimeFormatter.ofPattern("M월 d일 HH:mm");
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final List<SHome.Device> devices = new ArrayList<>();
     private final JSONObject[] data = new JSONObject[4];
     private SHome client;
+    private String owner = "";
     private LinearLayout root;
     private LinearLayout content;
     private ScrollView scroll;
@@ -70,6 +80,31 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         render();
+        String savedOwner = ScheduleAccount.activeOwner(this);
+        if (!savedOwner.isEmpty()) {
+            run("sHome 연결을 불러오고 있어요.", () -> {
+                ScheduleAccount.Connection account = ScheduleAccount.read(this, savedOwner);
+                return account == null ? null : account.restore();
+            }, saved -> {
+                if (saved == null) {
+                    render();
+                    return;
+                }
+                client = saved;
+                owner = savedOwner;
+                ScheduleAlarm.plan(this);
+                render();
+                refresh();
+            });
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (client != null && page == SCHEDULES && !busy) {
+            ScheduleAlarm.plan(this);
+            render();
+        }
     }
 
     @Override protected void onDestroy() {
@@ -182,11 +217,13 @@ public final class MainActivity extends Activity {
             heading.addView(toolbarButton("새로고침", ControlIcon.REFRESH, () -> refresh()));
             heading.addView(toolbarButton("연결 설정", ControlIcon.MORE, () ->
                     new AlertDialog.Builder(this)
-                            .setItems(new String[]{"연결 해제"}, (dialog, which) ->
-                                    new AlertDialog.Builder(this).setTitle("sHome 연결을 해제할까요?")
+                            .setItems(new String[]{"다시 로그인", "연결 해제"}, (dialog, which) -> {
+                                if (which == 0) openLogin();
+                                else new AlertDialog.Builder(this).setTitle("sHome 연결을 해제할까요?")
                                             .setNegativeButton("취소", null)
                                             .setPositiveButton("연결 해제", (confirm, choice) -> logout())
-                                            .show())
+                                            .show();
+                            })
                             .show()));
         }
         root.addView(heading, MATCH, WRAP);
@@ -229,6 +266,10 @@ public final class MainActivity extends Activity {
         password.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
         add(panel, account, 16);
         add(panel, password, 9);
+        CheckBox scheduleAccess = new CheckBox(this);
+        scheduleAccess.setText("예약용 계정 정보 암호화 저장");
+        scheduleAccess.setChecked(!ScheduleAccount.activeOwner(this).isEmpty());
+        add(panel, scheduleAccess, 6);
         add(panel, button("로그인", true, view -> {
             long remaining = preferences().getLong(RETRY_AT, 0) - System.currentTimeMillis();
             if (remaining > 0) {
@@ -243,20 +284,43 @@ public final class MainActivity extends Activity {
                 return;
             }
             password.setText("");
+            boolean keepScheduleAccess = scheduleAccess.isChecked();
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(password.getWindowToken(), 0);
             run("sHome에 연결하는 중…", () -> {
                 SHome candidate = new SHome();
-                candidate.login(username, secret, installationId());
+                String installation = installationId();
+                candidate.login(username, secret, installation);
+                String accountScope = ScheduleAccount.owner(username);
+                String previous = ScheduleAccount.activeOwner(this);
+                if (!previous.isEmpty() && (!keepScheduleAccess || !accountScope.equals(previous))) {
+                    ScheduleAlarm.disconnect(this);
+                }
+                if (keepScheduleAccess) {
+                    try {
+                        ScheduleAccount.connect(this, accountScope, username, secret, installation, candidate);
+                        ScheduleAlarm.plan(this);
+                    } catch (Exception storageError) {
+                        ScheduleAlarm.disconnect(this);
+                    }
+                }
                 return candidate;
             }, connected -> {
                 preferences().edit().remove(RETRY_AT).apply();
                 client = connected;
+                try {
+                    owner = ScheduleAccount.owner(username);
+                } catch (Exception unavailable) {
+                    owner = "";
+                }
                 page = 0;
                 render();
                 refresh();
             });
         }), 14);
+        if (!ScheduleAccount.activeOwner(this).isEmpty()) {
+            add(panel, button("예약 연결 해제", false, view -> logout()), 8);
+        }
     }
 
     private SharedPreferences preferences() {
@@ -280,13 +344,14 @@ public final class MainActivity extends Activity {
         if (page == 1) renderHomeMode();
         if (page == 2) renderEnergy();
         if (page == 3) renderExpenses();
+        if (page == SCHEDULES) renderSchedules();
     }
 
     private void renderNavigation() {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setPadding(dp(8), dp(6), dp(8), dp(6));
         tabs.setBackgroundColor(CARD);
-        int[] icons = {ControlIcon.HOME, ControlIcon.MODE, ControlIcon.ENERGY, ControlIcon.BILL};
+        int[] icons = {ControlIcon.HOME, ControlIcon.MODE, ControlIcon.ENERGY, ControlIcon.BILL, ControlIcon.CLOCK};
         for (int i = 0; i < SECTIONS.length; i++) {
             final int next = i;
             boolean selected = page == i;
@@ -294,7 +359,7 @@ public final class MainActivity extends Activity {
                 if (page == next) return;
                 page = next;
                 render();
-                if (page == 0 ? !devicesLoaded : data[page] == null) refresh();
+                if (page != SCHEDULES && (page == 0 ? !devicesLoaded : data[page] == null)) refresh();
             });
             tab.setSelected(selected);
             tab.setTextSize(12);
@@ -314,7 +379,13 @@ public final class MainActivity extends Activity {
     }
 
     private void logout() {
+        ScheduleAlarm.disconnect(this);
+        openLogin();
+    }
+
+    private void openLogin() {
         client = null;
+        owner = "";
         devices.clear();
         devicesLoaded = false;
         for (int i = 0; i < data.length; i++) data[i] = null;
@@ -323,6 +394,10 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         if (busy || client == null) return;
+        if (page == SCHEDULES) {
+            render();
+            return;
+        }
         final int selected = page;
         final SHome connection = client;
         if (selected == 0) {
@@ -342,6 +417,121 @@ public final class MainActivity extends Activity {
         }, value -> {
             data[selected] = value;
             render();
+        });
+    }
+
+    private void renderSchedules() {
+        boolean needsLogin = ScheduleAccount.needsLogin(this, owner);
+        if (!ScheduleAccount.available(this, owner) || needsLogin) {
+            LinearLayout notice = card(content, 0);
+            add(notice, text(needsLogin ? "예약 연결을 다시 확인해 주세요" : "예약 연결이 필요해요",
+                    18, INK, true), 0);
+            add(notice, text(needsLogin ? "sHome에 다시 로그인하면 예약을 이어서 실행할 수 있어요."
+                    : "다시 로그인할 때 예약용 계정 정보 저장을 선택하면, 앱을 닫아도 예약을 실행할 수 있어요.",
+                    14, MUTED, false), 7);
+            add(notice, button("다시 로그인", true, view -> openLogin()), 10);
+            if (!needsLogin) return;
+        }
+        if (!ScheduleAlarm.exactAvailable(this) && Build.VERSION.SDK_INT >= 31) {
+            LinearLayout notice = card(content, 0);
+            add(notice, text("정확한 알람 권한이 없으면 예약이 늦어질 수 있어요.", 14, MUTED, false), 0);
+            add(notice, button("알람 권한 설정", false, view -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (RuntimeException unsupported) {
+                    message("휴대폰 설정에서 우리집 앱의 알람 및 리마인더 권한을 확인해 주세요.", true);
+                }
+            }), 8);
+        }
+        add(content, button("예약 추가", true, view -> editSchedule(null)), 10);
+        ScheduleStore.expireUnconfirmed(this, owner, System.currentTimeMillis());
+        List<DeviceSchedule> schedules = ScheduleStore.list(this, owner);
+        if (schedules.isEmpty()) {
+            add(card(content, 10), text("등록한 예약이 없어요.", 15, MUTED, false), 0);
+            return;
+        }
+        for (DeviceSchedule schedule : schedules) {
+            LinearLayout panel = card(content, 9);
+            add(panel, text(schedule.device.name + " " + schedule.actionLabel(), 18, INK, true), 0);
+            StringBuilder repeat = new StringBuilder();
+            for (int i = 0; i < ScheduleEditor.DAYS.length; i++) {
+                if ((schedule.days & (1 << i)) != 0) {
+                    if (repeat.length() > 0) repeat.append("·");
+                    repeat.append(ScheduleEditor.DAYS[i]);
+                }
+            }
+            String frequency = repeat.length() == 0 ? "한 번" : repeat.toString();
+            add(panel, text(String.format(Locale.ROOT, "%02d:%02d  %s", schedule.hour, schedule.minute,
+                    frequency), 16, INK, true), 4);
+            if (schedule.enabled()) {
+                add(panel, text("다음 예약 " + scheduleDate(schedule.nextAt), 13, MUTED, false), 5);
+            } else {
+                add(panel, text("다음 예약 없음", 13, MUTED, false), 5);
+            }
+            if (schedule.lastAt != 0 && !schedule.result.isEmpty()) {
+                add(panel, text(scheduleDate(schedule.lastAt) + "  " + schedule.result, 13, MUTED, false), 4);
+            }
+            LinearLayout controls = new LinearLayout(this);
+            boolean active = schedule.enabled() || ScheduleStore.QUEUED.equals(schedule.result)
+                    || ScheduleStore.RUNNING.equals(schedule.result);
+            scheduleButton(controls, active ? "중지" : "켜기", () -> {
+                boolean pause = active;
+                ScheduleStore.setEnabled(this, schedule.id, !pause);
+                if (pause) ScheduleAlarm.cancelJob(this, schedule.id);
+                ScheduleAlarm.plan(this);
+                render();
+            });
+            scheduleButton(controls, "수정", () -> editSchedule(schedule));
+            scheduleButton(controls, "삭제", () -> new AlertDialog.Builder(this)
+                    .setTitle("예약을 삭제할까요?").setNegativeButton("취소", null)
+                    .setPositiveButton("삭제", (dialog, which) -> {
+                        ScheduleStore.delete(this, schedule.id);
+                        ScheduleAlarm.cancelJob(this, schedule.id);
+                        ScheduleAlarm.plan(this);
+                        render();
+                    }).show());
+            add(panel, controls, 10);
+        }
+    }
+
+    private void scheduleButton(LinearLayout row, String label, Runnable action) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, WRAP, 1);
+        if (row.getChildCount() > 0) params.leftMargin = dp(5);
+        row.addView(button(label, false, view -> action.run()), params);
+    }
+
+    private static String scheduleDate(long timestamp) {
+        return Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).format(SCHEDULE_DATE);
+    }
+
+    private void editSchedule(DeviceSchedule previous) {
+        if (devices.isEmpty()) {
+            run("예약할 기기를 읽고 있어요.", client::devices, result -> {
+                devicesLoaded = true;
+                devices.clear();
+                devices.addAll(result.devices);
+                if (devices.isEmpty()) message("예약할 조명이나 난방 기기가 없어요.", true);
+                else editSchedule(previous);
+            });
+            return;
+        }
+        ScheduleEditor.open(this, devices, previous, (device, action, temperature, hour, minute, days) -> {
+            int id = previous == null ? ScheduleStore.newId(this) : previous.id;
+            DeviceSchedule schedule = new DeviceSchedule(id, owner, device, hour, minute, days, action, temperature);
+            if (previous == null || previous.enabled()) {
+                schedule.nextAt = schedule.nextAfter(System.currentTimeMillis());
+            }
+            if (previous != null) {
+                schedule.lastAt = previous.lastAt;
+                schedule.result = ScheduleStore.QUEUED.equals(previous.result)
+                        || ScheduleStore.RUNNING.equals(previous.result) ? "예약을 수정했어요" : previous.result;
+            }
+            ScheduleStore.put(this, schedule);
+            if (previous != null) ScheduleAlarm.cancelJob(this, id);
+            ScheduleAlarm.plan(this);
+            render();
+            message("예약을 저장했어요. " + scheduleDate(schedule.nextAt), false);
         });
     }
 

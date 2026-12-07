@@ -9,7 +9,7 @@ import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 
 final class ControlIcon extends Drawable {
-    static final int HOME = 0, MODE = 1, ENERGY = 2, BILL = 3, REFRESH = 4, MORE = 5, LIGHT = 6;
+    static final int HOME = 0, MODE = 1, ENERGY = 2, BILL = 3, REFRESH = 4, MORE = 5, LIGHT = 6, CLOCK = 7;
     private final int icon;
     private final int size;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -58,6 +58,10 @@ final class ControlIcon extends Drawable {
                 canvas.drawArc(6, 3, 18, 15, 130, 280, false, paint);
                 line(canvas, 7, 13, 9, 16, 9, 18, 15, 18, 15, 16, 17, 13);
                 line(canvas, 10, 21, 14, 21);
+                break;
+            case CLOCK:
+                canvas.drawCircle(12, 12, 8.5f, paint);
+                line(canvas, 12, 7, 12, 12, 15.5f, 14);
                 break;
             case MORE:
                 paint.setStyle(Paint.Style.FILL);

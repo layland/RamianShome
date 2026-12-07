@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.CookieManager;
 import java.net.HttpURLConnection;
+import java.net.HttpCookie;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -222,6 +223,35 @@ final class SHome {
 
     boolean isMhps() { return mhps; }
 
+    JSONObject session() throws Exception {
+        JSONObject result = new JSONObject()
+                .put("token", token).put("wallpad", wallpad).put("home", home).put("mhps", mhps);
+        JSONArray stored = new JSONArray();
+        for (HttpCookie cookie : cookies.getCookieStore().getCookies()) {
+            stored.put(new JSONObject().put("name", cookie.getName()).put("value", cookie.getValue())
+                    .put("domain", cookie.getDomain()).put("path", cookie.getPath())
+                    .put("secure", cookie.getSecure()));
+        }
+        return result.put("cookies", stored);
+    }
+
+    static SHome restore(JSONObject saved) throws Exception {
+        SHome client = new SHome();
+        client.token = saved.getString("token");
+        client.wallpad = id(field(saved, "wallpad"));
+        client.home = id(field(saved, "home"));
+        client.mhps = saved.optBoolean("mhps");
+        for (JSONObject entry : rows(saved, "cookies")) {
+            HttpCookie cookie = new HttpCookie(entry.getString("name"), entry.getString("value"));
+            cookie.setVersion(0);
+            if (!field(entry, "domain").isEmpty()) cookie.setDomain(entry.getString("domain"));
+            if (!field(entry, "path").isEmpty()) cookie.setPath(entry.getString("path"));
+            cookie.setSecure(entry.optBoolean("secure"));
+            client.cookies.getCookieStore().add(URI.create(CLOUD), cookie);
+        }
+        return client;
+    }
+
     void login(String user, String password, String installationId) throws Exception {
         token = null;
         cookies.getCookieStore().removeAll();
@@ -402,6 +432,22 @@ final class SHome {
             }
         }
         return item;
+    }
+
+    void checkScheduledDevice(Device device) throws Exception {
+        if (mhps == !device.parent.isEmpty()) {
+            throw new Failure("기기 정보가 변경됐어요. 기존 예약을 확인해 주세요.", 422);
+        }
+        if (mhps) {
+            String field = device.type.equals("boiler/bl") ? "powerRoom" : "power";
+            JSONObject result = mhpsState(device, field);
+            if (power(result, field) != null || number(result, "level") != null) return;
+        } else {
+            for (JSONObject item : legacyState(device.type, device.parent)) {
+                if (field(item, "deviceId").equals(device.address)) return;
+            }
+        }
+        throw new Failure("등록한 기기 상태를 읽지 못했어요.", 502);
     }
 
     Device command(Device device, Boolean on, Integer temperature) throws Exception {
