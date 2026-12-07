@@ -62,7 +62,7 @@ final class ScheduleEditor {
                     ? new String[]{"켜기", "끄기", "희망 온도 설정"}
                     : new String[]{"켜기", "끄기"}));
             degrees.setMinValue(device.minimum());
-            int preferred = device.target == null ? 22 : device.target.intValue();
+            int preferred = device.target == null ? 22 : (int) Math.round(device.target);
             if (lastDevice[0] == -1 && previous != null) {
                 if (previous.action.equals("off")) actionSelection.setSelection(1);
                 if (previous.action.equals("temperature") && device.heating) {

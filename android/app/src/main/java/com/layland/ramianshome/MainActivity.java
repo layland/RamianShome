@@ -697,34 +697,40 @@ public final class MainActivity extends Activity {
 
     private void temperatureControl(LinearLayout setting, LinearLayout panel, int index, SHome.Device device) {
         LinearLayout stepper = new LinearLayout(this);
-        int actual = device.target == null ? -1 : device.target.intValue();
+        double actual = device.target == null ? -1 : device.target;
         int start = Math.max(device.minimum(), Math.min(40,
-                device.current == null ? 22 : (int) Math.round(device.current)));
-        int[] degrees = {actual};
+                actual >= 0 ? (int) Math.round(actual)
+                        : device.current == null ? 22 : (int) Math.round(device.current)));
+        int[] degrees = {-1};
         Button apply = button("온도 적용", true, view -> control(index, device, null, degrees[0]));
         apply.setContentDescription(device.name + " 희망 온도 적용");
         Button minus = button("−", false, view -> {});
-        minus.setContentDescription(device.name + " 희망 온도 1도 낮추기");
+        minus.setContentDescription(device.name + " 희망 온도 낮추기");
         Button plus = button("+", false, view -> {});
-        plus.setContentDescription(device.name + " 희망 온도 1도 높이기");
+        plus.setContentDescription(device.name + " 희망 온도 높이기");
         Button value = button("", false, view -> {});
         Runnable update = () -> {
             int draft = degrees[0];
-            value.setText(draft < 0 ? "—" : draft + "°");
-            value.setContentDescription(device.name + " 희망 온도 선택, " + (draft < 0 ? "미설정" : draft + "도"));
-            minus.setEnabled(draft < 0 || draft > device.minimum());
-            plus.setEnabled(draft < 0 || draft < 40);
+            double display = draft < 0 ? actual : draft;
+            String reading = display < 0 ? "" : amount(display, "");
+            value.setText(reading.isEmpty() ? "—" : reading + "°");
+            value.setContentDescription(device.name + " 희망 온도 선택, "
+                    + (reading.isEmpty() ? "미설정" : reading + "도"));
+            minus.setEnabled(display < 0 || display > device.minimum());
+            plus.setEnabled(display < 0 || display < 40);
             apply.setVisibility(draft >= device.minimum() && draft <= 40 && draft != actual
                     ? View.VISIBLE : View.GONE);
         };
         minus.setOnClickListener(view -> {
             if (busy) return;
-            degrees[0] = Math.max(device.minimum(), (degrees[0] < 0 ? start : degrees[0]) - 1);
+            double display = degrees[0] >= 0 ? degrees[0] : actual >= 0 ? actual : start;
+            degrees[0] = Math.max(device.minimum(), (int) Math.ceil(display) - 1);
             update.run();
         });
         plus.setOnClickListener(view -> {
             if (busy) return;
-            degrees[0] = Math.min(40, (degrees[0] < 0 ? start : degrees[0]) + 1);
+            double display = degrees[0] >= 0 ? degrees[0] : actual >= 0 ? actual : start;
+            degrees[0] = Math.min(40, (int) Math.floor(display) + 1);
             update.run();
         });
         value.setOnClickListener(view -> {
@@ -735,7 +741,7 @@ public final class MainActivity extends Activity {
             picker.setWrapSelectorWheel(false);
             picker.setValue(degrees[0] < 0 ? start : degrees[0]);
             picker.setDescendantFocusability(NumberPicker.FOCUS_BLOCK_DESCENDANTS);
-            new AlertDialog.Builder(this).setTitle("희망 온도 (°C)").setView(picker)
+            new AlertDialog.Builder(this).setTitle("희망 온도 (1°C 단위)").setView(picker)
                     .setNegativeButton("취소", null)
                     .setPositiveButton("선택", (dialog, which) -> {
                         degrees[0] = picker.getValue();
