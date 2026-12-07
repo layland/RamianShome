@@ -152,14 +152,10 @@ public final class MainActivity extends Activity {
     }
 
     private void header() {
-        LinearLayout heading = column(18);
+        LinearLayout heading = column(16);
         heading.setBackground(background(GREEN, 20));
         content.addView(heading, MATCH, WRAP);
-        add(heading, text("직방 sHome", 13, LIME, true), 0);
-        add(heading, text("우리집", 30, Color.WHITE, true), 5);
-        add(heading, text(client == null ? "조명과 난방을 한 화면에서" :
-                client.isMhps() ? "MHPS 세대 연결됨" : "레거시 세대 연결됨",
-                14, LIME, false), 5);
+        add(heading, text("우리집", 24, Color.WHITE, true), 0);
     }
 
     private EditText input(String hint, int type) {
@@ -177,8 +173,7 @@ public final class MainActivity extends Activity {
 
     private void renderLogin() {
         LinearLayout panel = card(content, 10);
-        add(panel, text("우리집 연결하기", 22, INK, true), 0);
-        add(panel, text("기존 직방 sHome 계정으로 로그인하세요.", 14, MUTED, false), 5);
+        add(panel, text("직방 sHome 로그인", 22, INK, true), 0);
         EditText account = input("sHome 아이디", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         account.setAutofillHints(View.AUTOFILL_HINT_USERNAME);
@@ -187,7 +182,7 @@ public final class MainActivity extends Activity {
         password.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
         add(panel, account, 16);
         add(panel, password, 9);
-        add(panel, button("sHome 연결", true, view -> {
+        add(panel, button("로그인", true, view -> {
             long remaining = preferences().getLong(RETRY_AT, 0) - System.currentTimeMillis();
             if (remaining > 0) {
                 message("로그인을 다시 시도하려면 " + waitTime((remaining + 999) / 1000)
@@ -215,7 +210,6 @@ public final class MainActivity extends Activity {
                 refresh();
             });
         }), 14);
-        add(panel, text("계정 비밀번호는 앱에 저장하지 않습니다.", 12, MUTED, false), 12);
     }
 
     private SharedPreferences preferences() {
