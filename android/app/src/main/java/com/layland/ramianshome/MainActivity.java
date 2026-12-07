@@ -865,32 +865,50 @@ public final class MainActivity extends Activity {
             currentSize.rightMargin = dp(7);
             top.addView(current, currentSize);
         }
-        View stepper = temperatureControl(index, device);
         if (singleRow) {
+            View stepper = temperatureControl(index, device, () -> {});
             LinearLayout setting = column(0);
             targetLabel.setGravity(Gravity.CENTER);
             add(setting, targetLabel, 0);
             add(setting, stepper, 0);
             top.addView(setting, WRAP, WRAP);
+        } else if (!stacked) {
+            top.addView(temperatureButton(index, device), WRAP, WRAP);
         }
         top.addView(powerButton(index, device));
         top.addView(scheduleIcon(device, schedules));
         add(panel, top, 0);
-        if (singleRow) return;
         if (stacked) {
             add(panel, current, 4);
-            add(panel, targetLabel, 4);
-            add(panel, stepper, 0);
-        } else {
-            LinearLayout setting = new LinearLayout(this);
-            setting.setGravity(Gravity.CENTER_VERTICAL);
-            setting.addView(targetLabel, new LinearLayout.LayoutParams(0, WRAP, 1));
-            setting.addView(stepper, WRAP, WRAP);
-            add(panel, setting, 0);
+            add(panel, temperatureButton(index, device), 2);
         }
     }
 
-    private View temperatureControl(int index, SHome.Device device) {
+    private View temperatureButton(int index, SHome.Device device) {
+        String value = device.target == null ? "—" : amount(device.target, "") + "°";
+        Button target = button("희망\n" + value, false, view -> openTemperature(index, device));
+        target.setPadding(dp(6), 0, dp(6), 0);
+        target.setSingleLine(false);
+        target.setMaxLines(2);
+        target.setMinWidth(dp(52));
+        target.setMinimumWidth(dp(52));
+        target.setMinHeight(dp(48));
+        target.setContentDescription(device.name + " 희망 온도 " + value + ", 조절");
+        return target;
+    }
+
+    private void openTemperature(int index, SHome.Device device) {
+        LinearLayout content = column(16);
+        AlertDialog sheet = new AlertDialog.Builder(this).setTitle(device.name + " 희망 온도")
+                .setView(content).setNegativeButton("닫기", null).create();
+        if (device.current != null) {
+            add(content, text("현재 " + amount(device.current, "°C"), 15, MUTED, false), 0);
+        }
+        add(content, temperatureControl(index, device, sheet::dismiss), 8);
+        showSheet(sheet);
+    }
+
+    private View temperatureControl(int index, SHome.Device device, Runnable onApply) {
         LinearLayout stepper = new LinearLayout(this);
         double actual = device.target == null ? -1 : device.target;
         int minSteps = 2 * device.minimum();
@@ -899,7 +917,10 @@ public final class MainActivity extends Activity {
         int start = Math.max(minSteps, Math.min(maxSteps, (int) Math.round(baseline * 2)));
         int[] steps = {-1};
         ImageButton apply = iconButton(device.name + " 희망 온도 적용", ControlIcon.CHECK,
-                Color.WHITE, PRIMARY, () -> control(index, device, null, steps[0] / 2.0));
+                Color.WHITE, PRIMARY, () -> {
+                    onApply.run();
+                    control(index, device, null, steps[0] / 2.0);
+                });
         ImageButton minus = iconButton(device.name + " 희망 온도 낮추기", ControlIcon.MINUS,
                 INK, SOFT, () -> {});
         ImageButton plus = iconButton(device.name + " 희망 온도 높이기", ControlIcon.PLUS,
