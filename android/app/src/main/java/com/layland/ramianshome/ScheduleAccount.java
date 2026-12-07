@@ -21,6 +21,7 @@ import javax.crypto.spec.GCMParameterSpec;
 final class ScheduleAccount {
     private static final String KEY = "ramianshome.schedule.aes";
     private static final String RETRY_AT = "login_retry_at";
+    private static final Object REAUTH = new Object();
 
     private ScheduleAccount() {}
 
@@ -34,8 +35,13 @@ final class ScheduleAccount {
         return context.getSharedPreferences("schedule_account", Context.MODE_PRIVATE);
     }
 
-    static String activeOwner(Context context) {
+    static String storedOwner(Context context) {
         return prefs(context).getString("owner", "");
+    }
+
+    static String activeOwner(Context context) {
+        // Older records were created only for schedules.
+        return prefs(context).getBoolean("schedules", true) ? storedOwner(context) : "";
     }
 
     static boolean available(Context context, String owner) {
@@ -51,9 +57,12 @@ final class ScheduleAccount {
     }
 
     static synchronized void connect(Context context, String owner, String username,
-                                     String password, String device, SHome client) throws Exception {
-        JSONObject data = new JSONObject().put("username", username).put("password", password)
-                .put("device", device).put("session", client.session());
+                                     String password, String device, SHome client,
+                                     boolean enableSchedules) throws Exception {
+        JSONObject data = new JSONObject().put("session", client.session());
+        if (enableSchedules) {
+            data.put("username", username).put("password", password).put("device", device);
+        }
         save(context, owner, UUID.randomUUID().toString(), data);
         prefs(context).edit().remove("needs_login").commit();
     }
@@ -78,6 +87,7 @@ final class ScheduleAccount {
         cipher.updateAAD((owner + generation).getBytes(StandardCharsets.UTF_8));
         byte[] encrypted = cipher.doFinal(data.toString().getBytes(StandardCharsets.UTF_8));
         if (!prefs(context).edit().putString("owner", owner).putString("generation", generation)
+                .putBoolean("schedules", data.has("password"))
                 .putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
                 .putString("data", Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit()) {
             throw new IllegalStateException("Could not store schedule account");
@@ -85,7 +95,7 @@ final class ScheduleAccount {
     }
 
     static synchronized Connection read(Context context, String owner) throws Exception {
-        if (!available(context, owner)) return null;
+        if (owner.isEmpty() || !owner.equals(storedOwner(context))) return null;
         SharedPreferences prefs = prefs(context);
         String generation = prefs.getString("generation", "");
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -97,7 +107,7 @@ final class ScheduleAccount {
     }
 
     static synchronized boolean stillConnected(Context context, Connection connection) {
-        return available(context, connection.owner)
+        return connection.owner.equals(storedOwner(context))
                 && connection.generation.equals(prefs(context).getString("generation", ""));
     }
 
@@ -105,6 +115,22 @@ final class ScheduleAccount {
         if (!stillConnected(context, connection)) return;
         connection.data.put("session", client.session());
         save(context, connection.owner, connection.generation, connection.data);
+    }
+
+    static synchronized void rememberCookies(Context context, String owner, SHome client) throws Exception {
+        Connection saved = read(context, owner);
+        if (saved == null) return;
+        JSONObject previous = saved.data.getJSONObject("session");
+        if (client.hasToken(previous.getString("token"))
+                && !client.session().toString().equals(previous.toString())) {
+            saveSession(context, saved, client);
+        }
+    }
+
+    static final class SignInRequired extends SHome.Failure {
+        SignInRequired() {
+            super("sHome 로그인 세션이 만료됐어요. 다시 로그인해 주세요.", 401);
+        }
     }
 
     static final class Connection {
@@ -118,14 +144,25 @@ final class ScheduleAccount {
 
         SHome restore() throws Exception { return SHome.restore(data.getJSONObject("session")); }
 
-        SHome reconnect(Context context) throws Exception {
-            SharedPreferences installation = context.getSharedPreferences("installation", Context.MODE_PRIVATE);
-            if (needsLogin(context, owner)) {
-                throw new SHome.Failure("예약용 sHome 계정을 다시 로그인해 주세요.", 401);
+        SHome reconnect(Context context, SHome rejected) throws Exception {
+            synchronized (REAUTH) {
+                Connection latest = read(context, owner);
+                if (latest == null || !generation.equals(latest.generation)) throw new SignInRequired();
+                if (!rejected.hasToken(latest.data.getJSONObject("session").getString("token"))) {
+                    return latest.restore();
+                }
+                return latest.reconnectCurrent(context);
             }
-            if (!stillConnected(context, this)
-                    || installation.getLong(RETRY_AT, 0) > System.currentTimeMillis()) {
-                throw new SHome.Failure("로그인 제한 또는 연결 해제", 401);
+        }
+
+        private SHome reconnectCurrent(Context context) throws Exception {
+            SharedPreferences installation = context.getSharedPreferences("installation", Context.MODE_PRIVATE);
+            if (!data.has("password") || needsLogin(context, owner) || !stillConnected(context, this)) {
+                throw new SignInRequired();
+            }
+            long remaining = installation.getLong(RETRY_AT, 0) - System.currentTimeMillis();
+            if (remaining > 0) {
+                throw new SHome.Failure("sHome 로그인이 제한되었어요.", 429, (remaining + 999) / 1000);
             }
             SHome updated = new SHome();
             try {
@@ -138,7 +175,7 @@ final class ScheduleAccount {
                             prefs(context).edit().putBoolean("needs_login", true).apply();
                         }
                     }
-                    throw new SHome.Failure("예약용 sHome 계정을 다시 로그인해 주세요.", 401);
+                    throw new SignInRequired();
                 }
                 if (wait > 0) {
                     installation.edit().putLong(RETRY_AT, System.currentTimeMillis() + wait * 1000).apply();

@@ -59,7 +59,7 @@ public final class ScheduleJob extends JobService {
             client.checkScheduledDevice(schedule.device);
         } catch (SHome.Failure failure) {
             if (failure.status != 401) throw failure;
-            client = account.reconnect(context);
+            client = account.reconnect(context, client);
             client.checkScheduledDevice(schedule.device);
         }
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();

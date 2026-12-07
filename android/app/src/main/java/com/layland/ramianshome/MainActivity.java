@@ -73,6 +73,16 @@ public final class MainActivity extends Activity {
     private interface Job<T> { T run() throws Exception; }
     private interface Done<T> { void accept(T result); }
 
+    private static final class DeviceRefresh {
+        final SHome client;
+        final SHome.DeviceList result;
+
+        DeviceRefresh(SHome client, SHome.DeviceList result) {
+            this.client = client;
+            this.result = result;
+        }
+    }
+
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(BACKGROUND);
@@ -80,7 +90,7 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         render();
-        String savedOwner = ScheduleAccount.activeOwner(this);
+        String savedOwner = ScheduleAccount.storedOwner(this);
         if (!savedOwner.isEmpty()) {
             run("sHome 연결을 불러오고 있어요.", () -> {
                 ScheduleAccount.Connection account = ScheduleAccount.read(this, savedOwner);
@@ -267,7 +277,7 @@ public final class MainActivity extends Activity {
         add(panel, account, 16);
         add(panel, password, 9);
         CheckBox scheduleAccess = new CheckBox(this);
-        scheduleAccess.setText("예약용 계정 정보 암호화 저장");
+        scheduleAccess.setText("자동 재로그인·예약용 계정 정보 암호화 저장");
         scheduleAccess.setChecked(!ScheduleAccount.activeOwner(this).isEmpty());
         add(panel, scheduleAccess, 6);
         add(panel, button("로그인", true, view -> {
@@ -296,13 +306,12 @@ public final class MainActivity extends Activity {
                 if (!previous.isEmpty() && (!keepScheduleAccess || !accountScope.equals(previous))) {
                     ScheduleAlarm.disconnect(this);
                 }
-                if (keepScheduleAccess) {
-                    try {
-                        ScheduleAccount.connect(this, accountScope, username, secret, installation, candidate);
-                        ScheduleAlarm.plan(this);
-                    } catch (Exception storageError) {
-                        ScheduleAlarm.disconnect(this);
-                    }
+                try {
+                    ScheduleAccount.connect(this, accountScope, username, secret,
+                            installation, candidate, keepScheduleAccess);
+                    ScheduleAlarm.plan(this);
+                } catch (Exception storageError) {
+                    ScheduleAlarm.disconnect(this);
                 }
                 return candidate;
             }, connected -> {
@@ -401,12 +410,18 @@ public final class MainActivity extends Activity {
         final int selected = page;
         final SHome connection = client;
         if (selected == 0) {
-            run("조명과 난방 상태를 읽고 있어요.", connection::devices, result -> {
+            final String accountOwner = owner;
+            run("조명과 난방 상태를 읽고 있어요.", () -> readDevices(connection, accountOwner), refreshed -> {
+                client = refreshed.client;
+                SHome.DeviceList result = refreshed.result;
                 devicesLoaded = true;
                 devices.clear();
                 devices.addAll(result.devices);
                 render();
                 if (result.partial) message("일부 기기를 읽지 못했어요. 다시 조회할 수 있습니다.", true);
+                else if (!accountOwner.equals(ScheduleAccount.storedOwner(this))) {
+                    message("이 기기에 로그인 상태를 저장하지 못했어요.", true);
+                }
             });
             return;
         }
@@ -420,6 +435,30 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private DeviceRefresh readDevices(SHome connection, String accountOwner) throws Exception {
+        DeviceRefresh refreshed;
+        try {
+            refreshed = new DeviceRefresh(connection, connection.devices());
+        } catch (SHome.Failure rejected) {
+            if (rejected.status != 401) throw rejected;
+            ScheduleAccount.Connection saved = ScheduleAccount.read(this, accountOwner);
+            if (saved == null) throw new ScheduleAccount.SignInRequired();
+            SHome renewed = saved.reconnect(this, connection);
+            try {
+                refreshed = new DeviceRefresh(renewed, renewed.devices());
+            } catch (SHome.Failure expired) {
+                if (expired.status == 401) throw new ScheduleAccount.SignInRequired();
+                throw expired;
+            }
+        }
+        try {
+            ScheduleAccount.rememberCookies(this, accountOwner, refreshed.client);
+        } catch (Exception storageError) {
+            // A valid live response can still be used if local storage is unavailable.
+        }
+        return refreshed;
+    }
+
     private void renderSchedules() {
         boolean needsLogin = ScheduleAccount.needsLogin(this, owner);
         if (!ScheduleAccount.available(this, owner) || needsLogin) {
@@ -427,7 +466,7 @@ public final class MainActivity extends Activity {
             add(notice, text(needsLogin ? "예약 연결을 다시 확인해 주세요" : "예약 연결이 필요해요",
                     18, INK, true), 0);
             add(notice, text(needsLogin ? "sHome에 다시 로그인하면 예약을 이어서 실행할 수 있어요."
-                    : "다시 로그인할 때 예약용 계정 정보 저장을 선택하면, 앱을 닫아도 예약을 실행할 수 있어요.",
+                    : "다시 로그인할 때 자동 재로그인·예약용 계정 정보 암호화 저장을 선택해 주세요.",
                     14, MUTED, false), 7);
             add(notice, button("다시 로그인", true, view -> openLogin()), 10);
             if (!needsLogin) return;
@@ -561,7 +600,10 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
                     busy = false;
-                    if (error instanceof SHome.Failure) {
+                    if (error instanceof ScheduleAccount.SignInRequired) {
+                        openLogin();
+                        message(error.getMessage(), true);
+                    } else if (error instanceof SHome.Failure) {
                         SHome.Failure failure = (SHome.Failure) error;
                         String hint = failure.retryAfterSeconds == 0 ? ""
                                 : " 약 " + waitTime(failure.retryAfterSeconds) + " 뒤에 다시 시도해 주세요.";

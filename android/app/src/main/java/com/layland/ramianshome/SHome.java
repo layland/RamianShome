@@ -43,7 +43,7 @@ final class SHome {
     private String home;
     private boolean mhps;
 
-    static final class Failure extends Exception {
+    static class Failure extends Exception {
         final int status;
         final long retryAfterSeconds;
         Failure(String message, int status) {
@@ -222,6 +222,10 @@ final class SHome {
     }
 
     boolean isMhps() { return mhps; }
+
+    boolean hasToken(String expected) {
+        return token != null && token.equals(expected);
+    }
 
     JSONObject session() throws Exception {
         JSONObject result = new JSONObject()
