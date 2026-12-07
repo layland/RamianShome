@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -43,10 +44,33 @@ final class SHome {
 
     static final class Failure extends Exception {
         final int status;
+        final long retryAfterSeconds;
         Failure(String message, int status) {
+            this(message, status, 0);
+        }
+        Failure(String message, int status, long retryAfterSeconds) {
             super(message);
             this.status = status;
+            this.retryAfterSeconds = retryAfterSeconds;
         }
+    }
+
+    private static long retryAfterSeconds(String header) {
+        if (header != null) {
+            String value = header.trim();
+            try {
+                return Math.max(1, Math.min(Integer.MAX_VALUE, Long.parseLong(value)));
+            } catch (NumberFormatException ignored) {
+                try {
+                    long millis = ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME)
+                            .toInstant().toEpochMilli() - System.currentTimeMillis();
+                    return Math.max(1, Math.min(Integer.MAX_VALUE, (millis + 999) / 1000));
+                } catch (DateTimeParseException ignoredDate) {
+                    // Providers may omit Retry-After or send a format we do not recognize.
+                }
+            }
+        }
+        return 60;
     }
 
     static final class Device {
@@ -171,7 +195,10 @@ final class SHome {
             if (status == 401 || status == 403) {
                 throw new Failure("연결이 만료되었거나 이 항목의 조회 권한이 없어요.", status);
             }
-            if (status == 429) throw new Failure("요청이 제한되었어요. 잠시 후 다시 시도해 주세요.", status);
+            if (status == 429) {
+                throw new Failure("sHome 요청이 제한되었어요.", status,
+                        retryAfterSeconds(connection.getHeaderField("Retry-After")));
+            }
             if (status < 200 || status >= 300) {
                 throw new Failure("sHome 서버 응답 오류 (HTTP " + status + ")", status);
             }
@@ -210,10 +237,18 @@ final class SHome {
         String access = field(response, "accessToken");
         if (access.isEmpty()) {
             int lock = response.optInt("loginLimitTimeCeil", 0);
-            String message = lock > 0
-                    ? "로그인이 제한되었어요. 약 " + lock + "분 뒤에 다시 시도해 주세요."
-                    : "sHome 로그인에 실패했어요. 공식 앱의 계정을 확인해 주세요.";
-            throw new Failure(message, 401);
+            int result = response.optInt("result", -1);
+            if (lock > 0 || result == 1 || result == 2) {
+                throw new Failure("sHome 로그인이 제한되었어요.", 401,
+                        lock > 0 ? lock * 60L : 600L);
+            }
+            if (result == 4) {
+                throw new Failure("sHome에 등록할 수 있는 휴대폰 수를 초과했어요. 공식 앱에서 등록 기기를 확인해 주세요.", 401);
+            }
+            if (result == 5) {
+                throw new Failure("sHome 계정을 다시 확인해야 해요. 공식 앱에서 로그인 또는 비밀번호 재설정을 확인해 주세요.", 401);
+            }
+            throw new Failure("sHome 로그인에 실패했어요. 공식 앱의 아이디와 비밀번호를 확인해 주세요.", 401);
         }
         token = access;
         wallpad = id(field(response, "ihdId"));

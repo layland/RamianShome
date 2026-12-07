@@ -39,6 +39,7 @@ public final class MainActivity extends Activity {
     private static final int ERROR = 0xff8e3c31;
     private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
+    private static final String RETRY_AT = "login_retry_at";
     private static final String[] SECTIONS = {"기기", "홈모드", "에너지", "관리비"};
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final List<SHome.Device> devices = new ArrayList<>();
@@ -50,7 +51,6 @@ public final class MainActivity extends Activity {
     private int page;
     private boolean busy;
     private boolean devicesLoaded;
-    private long loginBlockedUntil;
 
     private interface Job<T> { T run() throws Exception; }
     private interface Done<T> { void accept(T result); }
@@ -188,8 +188,10 @@ public final class MainActivity extends Activity {
         add(panel, account, 16);
         add(panel, password, 9);
         add(panel, button("sHome 연결", true, view -> {
-            if (android.os.SystemClock.elapsedRealtime() < loginBlockedUntil) {
-                message("잠시 뒤 다시 로그인해 주세요.", true);
+            long remaining = preferences().getLong(RETRY_AT, 0) - System.currentTimeMillis();
+            if (remaining > 0) {
+                message("로그인을 다시 시도하려면 " + waitTime((remaining + 999) / 1000)
+                        + "을 기다려 주세요.", true);
                 return;
             }
             String username = account.getText().toString().trim();
@@ -206,6 +208,7 @@ public final class MainActivity extends Activity {
                 candidate.login(username, secret, installationId());
                 return candidate;
             }, connected -> {
+                preferences().edit().remove(RETRY_AT).apply();
                 client = connected;
                 page = 0;
                 render();
@@ -215,8 +218,12 @@ public final class MainActivity extends Activity {
         add(panel, text("계정 비밀번호는 앱에 저장하지 않습니다.", 12, MUTED, false), 12);
     }
 
+    private SharedPreferences preferences() {
+        return getSharedPreferences("installation", MODE_PRIVATE);
+    }
+
     private String installationId() {
-        SharedPreferences preferences = getSharedPreferences("installation", MODE_PRIVATE);
+        SharedPreferences preferences = preferences();
         String existing = preferences.getString("device_id", "");
         if (existing.matches("[0-9a-f]{16}")) return existing;
         byte[] bytes = new byte[8];
@@ -290,6 +297,7 @@ public final class MainActivity extends Activity {
     private <T> void run(String starting, Job<T> job, Done<T> done) {
         if (busy) return;
         busy = true;
+        boolean loggingIn = client == null;
         message(starting, false);
         worker.submit(() -> {
             try {
@@ -300,15 +308,23 @@ public final class MainActivity extends Activity {
                     done.accept(result);
                 });
             } catch (Exception error) {
+                if (loggingIn && error instanceof SHome.Failure) {
+                    SHome.Failure failure = (SHome.Failure) error;
+                    long seconds = failure.retryAfterSeconds;
+                    if (seconds == 0 && failure.status == 401) seconds = 20;
+                    if (seconds > 0) {
+                        long deadline = System.currentTimeMillis() + seconds * 1000;
+                        preferences().edit().putLong(RETRY_AT, deadline).apply();
+                    }
+                }
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
                     busy = false;
                     if (error instanceof SHome.Failure) {
                         SHome.Failure failure = (SHome.Failure) error;
-                        if (client == null && (failure.status == 401 || failure.status == 429)) {
-                            loginBlockedUntil = android.os.SystemClock.elapsedRealtime() + 20000;
-                        }
-                        message(failure.getMessage(), true);
+                        String hint = failure.retryAfterSeconds == 0 ? ""
+                                : " 약 " + waitTime(failure.retryAfterSeconds) + " 뒤에 다시 시도해 주세요.";
+                        message(failure.getMessage() + hint, true);
                     } else {
                         message("sHome에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.", true);
                     }
@@ -321,6 +337,10 @@ public final class MainActivity extends Activity {
         status.setText(value);
         status.setTextColor(error ? ERROR : MUTED);
         status.setVisibility(View.VISIBLE);
+    }
+
+    private static String waitTime(long seconds) {
+        return seconds >= 60 ? ((seconds + 59) / 60) + "분" : seconds + "초";
     }
 
     private void renderDevices() {
