@@ -552,11 +552,10 @@ final class SHome {
 
     private void sendCommand(Device device, Boolean on, Double temperature) throws Exception {
         if (temperature != null && (!device.heating ||
-                temperature < device.minimum() || temperature > 40 || temperature * 2 % 1 != 0)) {
-            throw new Failure("이 기기의 희망 온도를 0.5°C 단위로 선택해 주세요.", 422);
+                temperature < device.minimum() || temperature > 40 || temperature % 1 != 0)) {
+            throw new Failure("이 기기의 희망 온도를 1°C 단위로 선택해 주세요.", 422);
         }
-        String degrees = temperature == null ? "" : (temperature % 1 == 0
-                ? Integer.toString(temperature.intValue()) : temperature.toString());
+        String degrees = temperature == null ? "" : Integer.toString(temperature.intValue());
         if (mhps) {
             String address = device.address;
             String path = DEVICE + device.type + "/" + address;

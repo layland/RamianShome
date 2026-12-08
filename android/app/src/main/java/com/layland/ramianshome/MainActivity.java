@@ -1113,15 +1113,15 @@ public final class MainActivity extends Activity {
     private View temperatureControl(int index, SHome.Device device, Runnable onApply) {
         LinearLayout stepper = new LinearLayout(this);
         double actual = device.target == null ? -1 : device.target;
-        int minSteps = 2 * device.minimum();
-        int maxSteps = 80;
+        int minimum = device.minimum();
+        int maximum = 40;
         double baseline = actual >= 0 ? actual : device.current == null ? 22 : device.current;
-        int start = Math.max(minSteps, Math.min(maxSteps, (int) Math.round(baseline * 2)));
-        int[] steps = {-1};
+        int start = Math.max(minimum, Math.min(maximum, (int) Math.round(baseline)));
+        int[] draft = {-1};
         ImageButton apply = iconButton(device.name + " 희망 온도 적용", ControlIcon.CHECK,
                 Color.WHITE, primaryColor(), () -> {
                     onApply.run();
-                    control(index, device, null, steps[0] / 2.0);
+                    control(index, device, null, (double) draft[0]);
                 });
         ImageButton minus = iconButton(device.name + " 희망 온도 낮추기", ControlIcon.MINUS,
                 INK, SOFT, () -> {});
@@ -1133,42 +1133,41 @@ public final class MainActivity extends Activity {
         value.setMinimumWidth(dp(48));
         value.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         Runnable update = () -> {
-            double draft = steps[0] < 0 ? -1 : steps[0] / 2.0;
-            double display = draft < 0 ? actual : draft;
+            double display = draft[0] < 0 ? actual : draft[0];
             String reading = display < 0 ? "" : amount(display, "");
             value.setText(reading.isEmpty() ? "—" : reading + "°");
             value.setContentDescription(device.name + " 희망 온도 선택, "
                     + (reading.isEmpty() ? "미설정" : reading + "도"));
-            minus.setEnabled(display < 0 || display > device.minimum());
-            plus.setEnabled(display < 0 || display < 40);
-            apply.setVisibility(draft >= device.minimum() && draft <= 40 && draft != actual
+            minus.setEnabled(display < 0 || display > minimum);
+            plus.setEnabled(display < 0 || display < maximum);
+            apply.setVisibility(draft[0] >= minimum && draft[0] <= maximum && draft[0] != actual
                     ? View.VISIBLE : View.GONE);
         };
         minus.setOnClickListener(view -> {
             if (busy) return;
-            double display = steps[0] >= 0 ? steps[0] : actual >= 0 ? actual * 2 : start;
-            steps[0] = Math.max(minSteps, Math.min(maxSteps, (int) Math.ceil(display) - 1));
+            double display = draft[0] >= 0 ? draft[0] : actual >= 0 ? actual : start;
+            draft[0] = Math.max(minimum, Math.min(maximum, (int) Math.ceil(display) - 1));
             update.run();
         });
         plus.setOnClickListener(view -> {
             if (busy) return;
-            double display = steps[0] >= 0 ? steps[0] : actual >= 0 ? actual * 2 : start;
-            steps[0] = Math.max(minSteps, Math.min(maxSteps, (int) Math.floor(display) + 1));
+            double display = draft[0] >= 0 ? draft[0] : actual >= 0 ? actual : start;
+            draft[0] = Math.max(minimum, Math.min(maximum, (int) Math.floor(display) + 1));
             update.run();
         });
         value.setOnClickListener(view -> {
             if (busy) return;
             NumberPicker picker = new NumberPicker(this);
-            picker.setMinValue(minSteps);
-            picker.setMaxValue(maxSteps);
-            picker.setFormatter(step -> amount(step / 2.0, "") + "°");
+            picker.setMinValue(minimum);
+            picker.setMaxValue(maximum);
+            picker.setFormatter(degree -> amount(degree, "") + "°");
             picker.setWrapSelectorWheel(false);
-            picker.setValue(steps[0] < 0 ? start : steps[0]);
+            picker.setValue(draft[0] < 0 ? start : draft[0]);
             picker.setDescendantFocusability(NumberPicker.FOCUS_BLOCK_DESCENDANTS);
-            AlertDialog sheet = new AlertDialog.Builder(this).setTitle("희망 온도 (0.5°C 단위)").setView(picker)
+            AlertDialog sheet = new AlertDialog.Builder(this).setTitle("희망 온도").setView(picker)
                     .setNegativeButton("취소", null)
                     .setPositiveButton("선택", (dialog, which) -> {
-                        steps[0] = picker.getValue();
+                        draft[0] = picker.getValue();
                         update.run();
                     }).create();
             showSheet(sheet);
