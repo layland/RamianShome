@@ -1210,7 +1210,7 @@ public final class MainActivity extends Activity {
         Map<String, String> options = SHome.homeModeOptions(info);
         String name = options.get(info == null ? "" : SHome.field(info, "state"));
         homeModeChip.setVisibility(options.isEmpty() ? View.GONE : View.VISIBLE);
-        if (name == null) name = "홈모드";
+        name = name == null ? "홈모드" : homeModeLabel(name);
         homeModeChip.setText(name);
         homeModeChip.setContentDescription(name.equals("홈모드") ? "홈모드 변경" : "현재 " + name + ", 홈모드 변경");
     }
@@ -1220,7 +1220,7 @@ public final class MainActivity extends Activity {
         Map<String, String> options = SHome.homeModeOptions(info);
         if (options.isEmpty() || info == null) return;
         List<String> codes = new ArrayList<>(options.keySet());
-        String[] labels = options.values().toArray(new String[0]);
+        String[] labels = options.values().stream().map(MainActivity::homeModeLabel).toArray(String[]::new);
         int current = codes.indexOf(SHome.field(info, "state"));
         AlertDialog chooser = new AlertDialog.Builder(this)
                 .setTitle("홈모드 변경")
@@ -1233,6 +1233,10 @@ public final class MainActivity extends Activity {
                 }).create();
         showSheet(chooser);
         chooser.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+    }
+
+    private static String homeModeLabel(String name) {
+        return name.equals("외출방범") || name.equals("외출 방범") ? "외출" : name;
     }
 
     private void changeHomeMode(JSONObject available, String code, String label) {
