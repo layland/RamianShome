@@ -23,6 +23,7 @@ FAMILY_COOKIE = "__Host-ramian_family"
 FAMILY_LIFETIME = 90 * 24 * 60 * 60
 FAMILY_WINDOW = 15 * 60
 FAMILY_ATTEMPTS = 8
+INVITE_LIFETIME = 24 * 60 * 60
 
 
 def response(data, status=200, cookies=()):
@@ -83,14 +84,28 @@ def family_signature(code, payload):
     return hmac.new(code.encode(), ("ramianshome-family-v1:" + payload).encode(), hashlib.sha256).hexdigest()
 
 
-def family_authorized(request, code):
+def family_role(request, code):
     value = cookie(request, FAMILY_COOKIE)
-    match = re.fullmatch(r"([0-9]{1,12}\.[0-9a-f]{32})\.([0-9a-f]{64})", value)
+    match = re.fullmatch(r"((?:(admin|guest)\.)?([0-9]{1,12})\.[0-9a-f]{32})\.([0-9a-f]{64})", value)
     if not match:
-        return False
-    payload, signature = match.groups()
-    return int(payload.split(".", 1)[0]) > time.time() and hmac.compare_digest(
-        signature, family_signature(code, payload))
+        return None
+    payload, role, expires, signature = match.groups()
+    if int(expires) > time.time() and hmac.compare_digest(signature, family_signature(code, payload)):
+        return role or "guest"
+    return None
+
+
+def invite_stub(env, secret, invite):
+    return env.SESSION.getByName("invite:" + family_signature(secret, invite))
+
+
+async def create_invite(env, secret):
+    invite = "invite-" + secrets.token_urlsafe(18)
+    issued = await invite_stub(env, secret, invite).fetch(
+        "https://session.internal/internal/invite/create", method="POST")
+    if issued.status != 200:
+        return response({"message": "초대 코드를 만들지 못했어요. 다시 시도해 주세요."}, 503)
+    return response({"invite": invite})
 
 
 def family_page(message="", status=200):
@@ -133,9 +148,16 @@ async def unlock_family(request, env, code, origin):
         "https://session.internal/internal/family-attempt", method="POST")
     if limit.status != 200:
         return family_page("시도 횟수가 많아요. 15분 뒤 다시 시도해 주세요.", 429)
+    role = "admin"
     if not hmac.compare_digest(entered.encode(), code.encode()):
-        return family_page("접속 코드가 맞지 않아요.", 401)
-    payload = f"{int(time.time()) + FAMILY_LIFETIME}.{secrets.token_hex(16)}"
+        if not re.fullmatch(r"invite-[A-Za-z0-9_-]{24}", entered):
+            return family_page("접속 코드가 맞지 않아요.", 401)
+        claimed = await invite_stub(env, code, entered).fetch(
+            "https://session.internal/internal/invite/redeem", method="POST")
+        if claimed.status != 200:
+            return family_page("초대 코드가 만료됐거나 이미 사용됐어요.", 401)
+        role = "guest"
+    payload = f"{role}.{int(time.time()) + FAMILY_LIFETIME}.{secrets.token_hex(16)}"
     return Response("", status=303, headers={
         "Location": "/", "Cache-Control": "no-store",
         "Set-Cookie": set_cookie(FAMILY_COOKIE, payload + "." + family_signature(code, payload), FAMILY_LIFETIME),
@@ -152,7 +174,10 @@ class Default(WorkerEntrypoint):
                             headers={"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"})
         if (request.method, route) == ("POST", "/family"):
             return await unlock_family(request, self.env, code, f"{url.scheme}://{url.netloc}")
-        if not family_authorized(request, code):
+        if (request.method, route) == ("GET", "/family"):
+            return family_page()
+        role = family_role(request, code)
+        if role is None:
             if route == "/" and request.method == "GET":
                 return family_page()
             return response({"message": "홈 화면에서 가족 접속 코드를 입력해 주세요.", "code": "family"}, 401)
@@ -168,6 +193,12 @@ class Default(WorkerEntrypoint):
                 origin and origin != f"{url.scheme}://{url.netloc}"
             ) or request.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}:
                 return response({"message": "이 화면에서 다시 시도해 주세요."}, 403)
+        if (request.method, route) == ("GET", "/api/family"):
+            return response({"canInvite": role == "admin"})
+        if (request.method, route) == ("POST", "/api/family/invites"):
+            if role != "admin" or request.headers.get("Origin") != f"{url.scheme}://{url.netloc}":
+                return response({"message": "관리자만 초대 코드를 만들 수 있어요."}, 403)
+            return await create_invite(self.env, code)
         if route == "/api/login" and request.method == "POST":
             try:
                 values = await body(request.clone())
@@ -207,6 +238,20 @@ class Session(DurableObject):
     async def handle(self, request):
         route = urlsplit(request.url).path
         method = request.method
+        if (method, route) == ("POST", "/internal/invite/create"):
+            if await self.storage.get("inviteExpiry") is not None:
+                return response({"ok": False}, 409)
+            expires = int(time.time()) + INVITE_LIFETIME
+            await self.storage.put("inviteExpiry", expires)
+            await self.storage.setAlarm(expires * 1000)
+            return response({"ok": True})
+        if (method, route) == ("POST", "/internal/invite/redeem"):
+            expires = await self.storage.get("inviteExpiry")
+            if not expires or expires <= time.time():
+                return response({"ok": False}, 404)
+            await self.storage.delete("inviteExpiry")
+            await self.storage.deleteAlarm()
+            return response({"ok": True})
         if (method, route) == ("POST", "/internal/family-attempt"):
             now = int(time.time())
             bucket = json.loads(await self.storage.get("familyAttempts") or "[0,0]")
@@ -308,7 +353,8 @@ class Session(DurableObject):
                 expires = json.loads(stored)["expires"]
             else:
                 family = json.loads(await self.storage.get("familyAttempts") or "[0,0]")
-                expires = max(family[0], float(await self.storage.get("retryAt") or 0))
+                expires = max(family[0], float(await self.storage.get("retryAt") or 0),
+                              int(await self.storage.get("inviteExpiry") or 0))
             if expires > time.time():
                 await self.storage.setAlarm(int(expires * 1000) + 1)
             else:

@@ -95,3 +95,9 @@ input::placeholder { color: #71796a; font-size: 14px; }
   .dashboard-heading { align-items: flex-start; flex-direction: column; padding: 20px; gap: 14px; }
   .device-sections { grid-template-columns: 1fr; }
 }
+
+#family-invite { margin: 1rem 0; }
+#invite-dialog { box-sizing: border-box; width: min(90vw, 27rem); border: 1px solid #e6dfe9; border-radius: 20px; padding: 24px; }
+#invite-dialog::backdrop { background: #2926339c; }
+#invite-dialog textarea { box-sizing: border-box; width: 100%; padding: 10px; font: inherit; resize: vertical; }
+#invite-dialog form { display: inline; }

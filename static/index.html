@@ -41,6 +41,18 @@
       </section>
     </div>
 
+    <section id="family-invite" hidden>
+      <button id="create-invite" type="button" class="secondary">초대 코드 만들기</button>
+    </section>
+    <dialog id="invite-dialog" aria-labelledby="invite-title">
+      <h2 id="invite-title">가족 초대</h2>
+      <p>24시간 안에 한 기기에서 사용할 수 있어요.</p>
+      <textarea id="invite-message" rows="3" readonly aria-label="가족에게 보낼 링크와 초대 코드"></textarea>
+      <p id="invite-feedback" role="status"></p>
+      <button id="copy-invite" type="button">복사</button>
+      <form method="dialog"><button type="submit" class="secondary">닫기</button></form>
+    </dialog>
+
     <div id="dashboard" hidden>
       <section class="dashboard-heading" aria-labelledby="dashboard-title">
         <div>

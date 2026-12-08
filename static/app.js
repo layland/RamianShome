@@ -251,3 +251,44 @@ request("/api/session").then((session) => {
 }).catch((error) => {
   if (error.code !== "session") feedback(loginError, error.message, true);
 });
+
+
+const familyInvite = document.querySelector("#family-invite");
+const createInvite = document.querySelector("#create-invite");
+const inviteDialog = document.querySelector("#invite-dialog");
+const inviteMessage = document.querySelector("#invite-message");
+const inviteFeedback = document.querySelector("#invite-feedback");
+const copyInvite = document.querySelector("#copy-invite");
+
+request("/api/family").then(result => {
+  familyInvite.hidden = !result.canInvite;
+}).catch(() => {});
+
+createInvite.addEventListener("click", async () => {
+  createInvite.disabled = true;
+  inviteMessage.value = "";
+  copyInvite.hidden = true;
+  inviteFeedback.textContent = "초대 코드를 만들고 있어요.";
+  inviteDialog.showModal();
+  try {
+    const { invite } = await request("/api/family/invites", { method: "POST", body: {} });
+    inviteMessage.value = `우리집에 초대합니다. ${window.location.origin}/
+초대 코드: ${invite}`;
+    copyInvite.hidden = false;
+    inviteFeedback.textContent = "";
+  } catch (error) {
+    inviteFeedback.textContent = error.message;
+  } finally {
+    createInvite.disabled = false;
+  }
+});
+
+copyInvite.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(inviteMessage.value);
+    inviteFeedback.textContent = "복사했어요. 가족에게 보내세요.";
+  } catch {
+    inviteMessage.select();
+    inviteFeedback.textContent = "선택한 내용을 복사해 주세요.";
+  }
+});
