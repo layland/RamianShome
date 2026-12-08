@@ -60,6 +60,7 @@ public final class MainActivity extends Activity {
     private static final int ACTIVE_OUTLINE = 0xffa9d2b1;
     private static final int ACTIVE_ICON = 0xffc4e5ca;
     private static final int ERROR = 0xff8e3c31;
+    private static final int ERROR_BACKGROUND = 0xfff8ebe7;
     private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
     private static final String RETRY_AT = "login_retry_at";
@@ -115,7 +116,7 @@ public final class MainActivity extends Activity {
         render();
         String savedOwner = ScheduleAccount.storedOwner(this);
         if (!savedOwner.isEmpty()) {
-            run("sHome 연결을 불러오고 있어요.", () -> {
+            run("저장된 로그인 정보를 확인하고 있어요.", () -> {
                 ScheduleAccount.Connection account = ScheduleAccount.read(this, savedOwner);
                 return account == null ? null : account.restore();
             }, saved -> {
@@ -217,11 +218,6 @@ public final class MainActivity extends Activity {
             });
         }
         header();
-        status = text("", 14, MUTED, false);
-        status.setPadding(dp(20), dp(8), dp(20), dp(8));
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        status.setVisibility(View.GONE);
-        add(root, status, 0);
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
@@ -232,8 +228,15 @@ public final class MainActivity extends Activity {
             renderLogin();
         } else {
             renderDashboard();
-            renderNavigation();
         }
+        status = text("", 14, INK, false);
+        status.setPadding(dp(14), dp(10), dp(14), dp(10));
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status.setVisibility(View.GONE);
+        LinearLayout.LayoutParams statusPosition = new LinearLayout.LayoutParams(MATCH, WRAP);
+        statusPosition.setMargins(dp(16), dp(6), dp(16), dp(8));
+        root.addView(status, statusPosition);
+        if (client != null) renderNavigation();
         setContentView(root);
     }
 
@@ -336,8 +339,7 @@ public final class MainActivity extends Activity {
         add(panel, button("로그인", true, view -> {
             long remaining = preferences().getLong(RETRY_AT, 0) - System.currentTimeMillis();
             if (remaining > 0) {
-                message("로그인을 다시 시도하려면 " + waitTime((remaining + 999) / 1000)
-                        + "을 기다려 주세요.", true);
+                message(waitTime((remaining + 999) / 1000) + " 뒤에 다시 로그인해 주세요.", true);
                 return;
             }
             String username = account.getText().toString().trim();
@@ -350,7 +352,7 @@ public final class MainActivity extends Activity {
             boolean keepScheduleAccess = scheduleAccess.isChecked();
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(password.getWindowToken(), 0);
-            run("sHome에 연결하는 중…", () -> {
+            run("sHome에 로그인하고 있어요.", () -> {
                 SHome candidate = new SHome();
                 String installation = installationId();
                 candidate.login(username, secret, installation);
@@ -485,14 +487,14 @@ public final class MainActivity extends Activity {
         final SHome connection = client;
         if (selected == HOME) {
             final String accountOwner = owner;
-            run("조명과 난방 상태를 읽고 있어요.", () -> readDevices(connection, accountOwner), refreshed -> {
+            run("조명과 난방 상태를 확인하고 있어요.", () -> readDevices(connection, accountOwner), refreshed -> {
                 client = refreshed.client;
                 SHome.DeviceList result = refreshed.result;
                 devicesLoaded = true;
                 devices.clear();
                 devices.addAll(result.devices);
                 render();
-                if (result.partial) message("일부 기기를 읽지 못했어요. 다시 조회할 수 있습니다.", true);
+                if (result.partial) message("일부 기기의 상태를 확인하지 못했어요. 새로고침을 눌러 주세요.", true);
                 else if (!accountOwner.equals(ScheduleAccount.storedOwner(this))) {
                     message("이 기기에 로그인 상태를 저장하지 못했어요.", true);
                 }
@@ -501,7 +503,7 @@ public final class MainActivity extends Activity {
             return;
         }
         String section = selected == ENERGY ? "에너지" : "관리비";
-        run(section + " 정보를 읽고 있어요.", () -> {
+        run(section + " 정보를 불러오고 있어요.", () -> {
             if (selected == ENERGY) return connection.energy();
             return connection.expenses();
         }, value -> {
@@ -686,7 +688,7 @@ public final class MainActivity extends Activity {
 
     private void editSchedule(DeviceSchedule previous) {
         if (devices.isEmpty()) {
-            run("예약할 기기를 읽고 있어요.", client::devices, result -> {
+            run("예약할 수 있는 기기를 찾고 있어요.", client::devices, result -> {
                 devicesLoaded = true;
                 devices.clear();
                 devices.addAll(result.devices);
@@ -714,7 +716,7 @@ public final class MainActivity extends Activity {
             if (previous != null) ScheduleAlarm.cancelJob(this, id);
             ScheduleAlarm.plan(this);
             renderPreservingScroll();
-            String next = schedule.enabled() ? " " + scheduleDate(schedule.nextAt) : "";
+            String next = schedule.enabled() ? " 다음 실행은 " + scheduleDate(schedule.nextAt) + "이에요." : "";
             message("예약을 저장했어요." + next, false);
         });
     }
@@ -746,6 +748,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
                     busy = false;
+                    status.setVisibility(View.GONE);
                     done.accept(result);
                 });
             } catch (Exception error) {
@@ -766,9 +769,7 @@ public final class MainActivity extends Activity {
                         message(error.getMessage(), true);
                     } else if (error instanceof SHome.Failure) {
                         SHome.Failure failure = (SHome.Failure) error;
-                        String hint = failure.retryAfterSeconds == 0 ? ""
-                                : " 약 " + waitTime(failure.retryAfterSeconds) + " 뒤에 다시 시도해 주세요.";
-                        message(failure.getMessage() + hint, true);
+                        message(failureMessage(failure), true);
                     } else {
                         message("sHome에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.", true);
                     }
@@ -779,8 +780,15 @@ public final class MainActivity extends Activity {
 
     private void message(String value, boolean error) {
         status.setText(value);
-        status.setTextColor(error ? ERROR : MUTED);
+        status.setTextColor(error ? ERROR : INK);
+        status.setBackground(background(error ? ERROR_BACKGROUND : SOFT, 14));
         status.setVisibility(View.VISIBLE);
+    }
+
+    private static String failureMessage(SHome.Failure failure) {
+        String hint = failure.retryAfterSeconds == 0 ? ""
+                : " 약 " + waitTime(failure.retryAfterSeconds) + " 뒤에 다시 시도해 주세요.";
+        return failure.getMessage() + hint;
     }
 
     private static String waitTime(long seconds) {
@@ -856,19 +864,20 @@ public final class MainActivity extends Activity {
             devices.addAll(result.devices);
             renderPreservingScroll();
             if (result.blocked != null || result.partial || result.off != result.total) {
-                String summary = group + " " + result.off + "개 꺼짐 확인";
-                if (result.total > result.off) summary += " · " + (result.total - result.off) + "개 미확인";
+                String summary = result.off == 0
+                        ? group + "이 꺼졌는지 확인하지 못했어요."
+                        : group + " " + result.off + "개가 꺼진 것을 확인했어요.";
+                if (result.off > 0 && result.total > result.off) {
+                    summary += " 나머지 " + (result.total - result.off) + "개는 확인하지 못했어요.";
+                }
                 if (result.blocked != null) {
-                    summary += "\n" + result.blocked.getMessage();
-                    if (result.blocked.retryAfterSeconds > 0) {
-                        summary += " 약 " + waitTime(result.blocked.retryAfterSeconds) + " 뒤에 다시 시도해 주세요.";
-                    }
-                } else if (result.partial) {
-                    summary += "\n일부 기기 상태를 읽지 못했어요.";
+                    summary += "\n" + failureMessage(result.blocked);
+                } else if (result.partial && result.off > 0 && result.total == result.off) {
+                    summary += " 그 밖의 기기는 확인하지 못했어요.";
                 }
                 message(summary, true);
             } else if (result.total == 0) {
-                message("조회된 " + group + " 기기가 없어요.", false);
+                message(group + " 기기를 찾지 못했어요.", false);
             } else {
                 message(group + " " + result.total + "개가 모두 꺼졌어요.", false);
             }
@@ -1106,15 +1115,19 @@ public final class MainActivity extends Activity {
 
     private void control(int index, SHome.Device device, Boolean on, Double temperature) {
         SHome connection = client;
-        run(device.name + " 상태를 확인하고 있어요.", () -> connection.command(device, on, temperature),
+        String name = device.name + (device.heating ? " 난방" : "");
+        String change = temperature != null ? "희망 온도 변경"
+                : Boolean.TRUE.equals(on) ? "켜기" : "끄기";
+        run(name + " " + change + " 요청을 보내고 있어요.", () -> connection.command(device, on, temperature),
                 confirmed -> {
                     if (confirmed != null) {
                         devices.set(index, confirmed);
                         renderPreservingScroll();
-                        message(device.name + " · sHome에서 반영을 확인했어요.", false);
+                        String result = temperature != null ? " 희망 온도를 " + amount(temperature, "°C") + "로 설정했어요."
+                                : Boolean.TRUE.equals(on) ? " 켜졌어요." : " 꺼졌어요.";
+                        message(name + result, false);
                     } else {
-                        String command = temperature == null ? "명령" : amount(temperature, "°C") + " 설정";
-                        message(device.name + " · " + command + " 반영을 확인하지 못했어요. 월패드를 확인해 주세요.", true);
+                        message(name + " 상태가 바뀌었는지 확인하지 못했어요. 새로고침을 눌러 주세요.", true);
                     }
                 });
     }

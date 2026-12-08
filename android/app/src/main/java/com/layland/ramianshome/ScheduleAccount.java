@@ -129,7 +129,7 @@ final class ScheduleAccount {
 
     static final class SignInRequired extends SHome.Failure {
         SignInRequired() {
-            super("sHome 로그인 세션이 만료됐어요. 다시 로그인해 주세요.", 401);
+            super("로그인이 만료됐어요. 다시 로그인해 주세요.", 401);
         }
     }
 

@@ -286,15 +286,18 @@ final class SHome {
             if (status == 401 && token == null) {
                 throw new Failure("sHome 아이디와 비밀번호를 확인해 주세요.", status);
             }
-            if (status == 401 || status == 403) {
-                throw new Failure("연결이 만료되었거나 이 항목의 조회 권한이 없어요.", status);
+            if (status == 401) {
+                throw new Failure("로그인이 만료됐어요. 다시 로그인해 주세요.", status);
+            }
+            if (status == 403) {
+                throw new Failure("이 작업을 할 수 있는 권한이 없어요.", status);
             }
             if (status == 429) {
-                throw new Failure("sHome 요청이 제한되었어요.", status,
+                throw new Failure("지금은 sHome이 요청을 받지 않아요.", status,
                         retryAfterSeconds(connection.getHeaderField("Retry-After")));
             }
             if (status < 200 || status >= 300) {
-                throw new Failure("sHome 서버 응답 오류 (HTTP " + status + ")", status);
+                throw new Failure("sHome이 요청을 처리하지 못했어요. 잠시 뒤 다시 시도해 주세요.", status);
             }
             try (InputStream input = connection.getInputStream()) {
                 ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -302,7 +305,7 @@ final class SHome {
                 int count;
                 while ((count = input.read(buffer)) != -1) {
                     if (output.size() + count > 1024 * 1024) {
-                        throw new Failure("sHome 응답을 읽을 수 없어요.", 502);
+                        throw new Failure("sHome에서 정보를 불러오지 못했어요.", 502);
                     }
                     output.write(buffer, 0, count);
                 }
