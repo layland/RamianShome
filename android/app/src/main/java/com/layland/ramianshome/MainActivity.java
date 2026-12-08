@@ -35,6 +35,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.NumberPicker;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -53,11 +54,11 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final int BACKGROUND = 0xfff7f7f2;
-    private static final int CARD = 0xffffffff;
-    private static final int INK = 0xff202c25;
-    private static final int MUTED = 0xff57665d;
-    private static final int PRIMARY = 0xff20563d;
-    private static final int SOFT = 0xffeaf1e9;
+    static final int CARD = 0xffffffff;
+    static final int INK = 0xff202c25;
+    static final int MUTED = 0xff57665d;
+    static final int PRIMARY = 0xff20563d;
+    static final int SOFT = 0xffeaf1e9;
     private static final int OUTLINE = 0xffe0e5dd;
     private static final int ACTIVE_CARD = 0xffdcefe0;
     private static final int ACTIVE_OUTLINE = 0xffa5c9af;
@@ -159,11 +160,11 @@ public final class MainActivity extends Activity {
         if (client != null && !busy) render();
     }
 
-    private int dp(int value) {
+    int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private GradientDrawable background(int color, int radius) {
+    GradientDrawable background(int color, int radius) {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
         shape.setCornerRadius(dp(radius));
@@ -180,14 +181,14 @@ public final class MainActivity extends Activity {
         return surface(on ? ACTIVE_CARD : CARD, on ? ACTIVE_OUTLINE : OUTLINE, 22);
     }
 
-    private LinearLayout column(int padding) {
+    LinearLayout column(int padding) {
         LinearLayout result = new LinearLayout(this);
         result.setOrientation(LinearLayout.VERTICAL);
         result.setPadding(dp(padding), dp(padding), dp(padding), dp(padding));
         return result;
     }
 
-    private TextView text(String value, int size, int color, boolean bold) {
+    TextView text(String value, int size, int color, boolean bold) {
         TextView result = new TextView(this);
         result.setText(value);
         result.setTextSize(size);
@@ -197,7 +198,7 @@ public final class MainActivity extends Activity {
         return result;
     }
 
-    private Button button(String label, boolean primary, View.OnClickListener action) {
+    Button button(String label, boolean primary, View.OnClickListener action) {
         Button result = new Button(this);
         result.setText(label);
         result.setTextSize(14);
@@ -251,7 +252,7 @@ public final class MainActivity extends Activity {
         setContentView(root);
     }
 
-    private void add(LinearLayout parent, View view, int top) {
+    void add(LinearLayout parent, View view, int top) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(MATCH, WRAP);
         params.topMargin = dp(top);
         parent.addView(view, params);
@@ -592,47 +593,72 @@ public final class MainActivity extends Activity {
                 }
             }), 8);
         }
-        add(content, button("예약 추가", true, view -> editSchedule(null)), 10);
+        add(content, button("+  예약 추가", true, view -> editSchedule(null)), 12);
         ScheduleStore.expireUnconfirmed(this, owner, System.currentTimeMillis());
         List<DeviceSchedule> schedules = ScheduleStore.list(this, owner);
         if (schedules.isEmpty()) {
-            add(card(content, 10), text("등록한 예약이 없어요.", 15, MUTED, false), 0);
+            add(card(content, 12), text("등록한 예약이 없어요.", 16, MUTED, false), 0);
             return;
         }
         for (DeviceSchedule schedule : schedules) {
-            LinearLayout panel = card(content, 9);
-            add(panel, text(schedule.device.name + " " + schedule.actionLabel(), 18, INK, true), 0);
-            StringBuilder repeat = new StringBuilder();
-            for (int i = 0; i < ScheduleEditor.DAYS.length; i++) {
-                if ((schedule.days & (1 << i)) != 0) {
-                    if (repeat.length() > 0) repeat.append("·");
-                    repeat.append(ScheduleEditor.DAYS[i]);
-                }
-            }
-            String frequency = repeat.length() == 0 ? "한 번" : repeat.toString();
-            add(panel, text(String.format(Locale.ROOT, "%02d:%02d  %s", schedule.hour, schedule.minute,
-                    frequency), 16, INK, true), 4);
-            if (schedule.enabled()) {
-                add(panel, text("다음 예약 " + scheduleDate(schedule.nextAt), 13, MUTED, false), 5);
-            } else {
-                add(panel, text("다음 예약 없음", 13, MUTED, false), 5);
-            }
-            if (schedule.lastAt != 0 && !schedule.result.isEmpty()) {
-                add(panel, text(scheduleDate(schedule.lastAt) + "  " + schedule.result, 13, MUTED, false), 4);
-            }
-            LinearLayout controls = new LinearLayout(this);
-            scheduleButton(controls, activeSchedule(schedule) ? "중지" : "켜기",
-                    () -> toggleSchedule(schedule));
-            scheduleButton(controls, "수정", () -> editSchedule(schedule));
-            scheduleButton(controls, "삭제", () -> deleteSchedule(schedule));
-            add(panel, controls, 10);
+            renderScheduleCard(content, schedule, () -> editSchedule(schedule), null);
         }
     }
 
-    private void scheduleButton(LinearLayout row, String label, Runnable action) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, WRAP, 1);
-        if (row.getChildCount() > 0) params.leftMargin = dp(5);
-        row.addView(button(label, false, view -> action.run()), params);
+    private void renderScheduleCard(LinearLayout parent, DeviceSchedule schedule, Runnable edit,
+                                    AlertDialog deviceSheet) {
+        boolean active = activeSchedule(schedule);
+        LinearLayout panel = column(16);
+        panel.setBackground(surface(CARD, OUTLINE, 22));
+        add(parent, panel, CARD_GAP);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        String time = String.format(Locale.ROOT, "%02d:%02d", schedule.hour, schedule.minute);
+        TextView clock = text(time, 30, INK, true);
+        clock.setFontFeatureSettings("tnum");
+        top.addView(clock, new LinearLayout.LayoutParams(0, WRAP, 1));
+        Switch enabled = new Switch(this);
+        enabled.setText(active ? "사용 중" : "중지됨");
+        enabled.setTextColor(active ? PRIMARY : MUTED);
+        enabled.setTextSize(13);
+        enabled.setSwitchPadding(dp(8));
+        enabled.setMinimumHeight(dp(TOUCH_SIZE));
+        enabled.setContentDescription(schedule.device.name + " " + time + " 예약");
+        enabled.setChecked(active);
+        enabled.setThumbTintList(new ColorStateList(new int[][]{
+                {android.R.attr.state_checked}, {}}, new int[]{PRIMARY, MUTED}));
+        enabled.setTrackTintList(new ColorStateList(new int[][]{
+                {android.R.attr.state_checked}, {}}, new int[]{ACTIVE_ICON, OUTLINE}));
+        enabled.setOnCheckedChangeListener((control, checked) -> {
+            if (deviceSheet != null) deviceSheet.dismiss();
+            toggleSchedule(schedule);
+        });
+        top.addView(enabled, WRAP, WRAP);
+        add(panel, top, 0);
+
+        add(panel, text(schedule.device.name + " · " + schedule.actionLabel(), 17, INK, true), 2);
+        String details = ScheduleEditor.frequency(schedule.days);
+        if (schedule.enabled()) details += "  ·  다음 " + scheduleDate(schedule.nextAt);
+        add(panel, text(details, 14, MUTED, false), 4);
+        if (schedule.lastAt != 0 && !schedule.result.isEmpty()) {
+            add(panel, text(scheduleDate(schedule.lastAt) + "  " + schedule.result, 13, MUTED, false), 4);
+        }
+
+        LinearLayout controls = new LinearLayout(this);
+        controls.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        controls.addView(button("수정", false, view -> {
+            if (deviceSheet != null) deviceSheet.dismiss();
+            edit.run();
+        }), WRAP, WRAP);
+        buttonWithGap(controls, iconButton(schedule.device.name + " " + time + " 예약 더보기",
+                ControlIcon.MORE, MUTED, Color.TRANSPARENT, () ->
+                new AlertDialog.Builder(this).setTitle(schedule.device.name + " " + time)
+                        .setItems(new String[]{"예약 삭제"}, (menu, which) -> {
+                            if (deviceSheet != null) deviceSheet.dismiss();
+                            deleteSchedule(schedule);
+                        }).show()));
+        add(panel, controls, 8);
     }
 
     private static String scheduleDate(long timestamp) {
@@ -677,28 +703,18 @@ public final class MainActivity extends Activity {
             editSchedule(null, selected);
             return;
         }
-        String[] options = new String[schedules.size() + 1];
-        options[0] = "예약 추가";
-        for (int i = 0; i < schedules.size(); i++) {
-            DeviceSchedule schedule = schedules.get(i);
-            options[i + 1] = String.format(Locale.ROOT, "%02d:%02d  %s%s", schedule.hour,
-                    schedule.minute, schedule.actionLabel(), activeSchedule(schedule) ? "" : " · 중지됨");
-        }
+        LinearLayout items = column(16);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(items);
         AlertDialog sheet = new AlertDialog.Builder(this).setTitle(device.name + " 예약")
-                .setItems(options, (dialog, which) -> {
-                    if (which == 0) {
-                        editSchedule(null, selected);
-                        return;
-                    }
-                    DeviceSchedule schedule = schedules.get(which - 1);
-                    new AlertDialog.Builder(this).setTitle(options[which])
-                            .setItems(new String[]{"수정", activeSchedule(schedule) ? "중지" : "켜기", "삭제"},
-                                    (actions, action) -> {
-                                        if (action == 0) editSchedule(schedule, selected);
-                                        if (action == 1) toggleSchedule(schedule);
-                                        if (action == 2) deleteSchedule(schedule);
-                                    }).show();
-                }).create();
+                .setView(scroll).setNegativeButton("닫기", null).create();
+        add(items, button("+  예약 추가", true, view -> {
+            sheet.dismiss();
+            editSchedule(null, selected);
+        }), 0);
+        for (DeviceSchedule schedule : schedules) {
+            renderScheduleCard(items, schedule, () -> editSchedule(schedule, selected), sheet);
+        }
         showSheet(sheet);
     }
 
