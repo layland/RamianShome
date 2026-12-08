@@ -12,6 +12,7 @@ import java.util.List;
 final class ScheduleStore {
     static final String QUEUED = "실행 대기 중";
     static final String RUNNING = "실행 중";
+    static final String CONFIRMED = "반영 확인";
     static final long GRACE = 5 * 60_000L;
 
     private ScheduleStore() {}
@@ -115,6 +116,7 @@ final class ScheduleStore {
     static synchronized List<DeviceSchedule> claimDue(Context context, String owner, long now) {
         List<DeviceSchedule> items = read(context);
         List<DeviceSchedule> runs = new ArrayList<>();
+        List<DeviceSchedule> skipped = new ArrayList<>();
         boolean changed = false;
         for (DeviceSchedule item : items) {
             if (!item.owner.equals(owner) || !item.enabled() || item.nextAt > now) continue;
@@ -123,12 +125,14 @@ final class ScheduleStore {
             item.nextAt = item.days == 0 ? 0 : item.nextAfter(now);
             if (now - item.lastAt > GRACE) {
                 item.result = "예약 시간이 지나 건너뛰었어요";
+                skipped.add(item);
             } else {
                 item.result = QUEUED;
                 runs.add(item);
             }
         }
         if (changed) write(context, items);
+        for (DeviceSchedule item : skipped) ScheduleNotifications.post(context, item);
         return runs;
     }
 
@@ -150,6 +154,7 @@ final class ScheduleStore {
                     && (RUNNING.equals(item.result) || QUEUED.equals(item.result))) {
                 item.result = result;
                 write(context, items);
+                ScheduleNotifications.post(context, item);
                 return;
             }
         }

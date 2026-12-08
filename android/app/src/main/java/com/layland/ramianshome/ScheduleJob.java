@@ -69,7 +69,7 @@ public final class ScheduleJob extends JobService {
         SHome.Device result = client.command(schedule.device,
                 temperature ? null : schedule.action.equals("on"),
                 temperature ? (double) schedule.temperature : null);
-        return result == null ? "명령 반영을 확인하지 못했어요" : "반영 확인";
+        return result == null ? "명령 반영을 확인하지 못했어요" : ScheduleStore.CONFIRMED;
     }
 
     @Override public boolean onStopJob(JobParameters params) {

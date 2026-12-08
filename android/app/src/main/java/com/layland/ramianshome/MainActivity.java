@@ -1,9 +1,11 @@
 package com.layland.ramianshome;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -79,6 +81,8 @@ public final class MainActivity extends Activity {
     private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
     private static final String RETRY_AT = "login_retry_at";
+    private static final String ASKED_SCHEDULE_NOTIFICATIONS = "asked_schedule_notifications";
+    private static final int SCHEDULE_NOTIFICATION_PERMISSION = 9;
     private static final int HOME = 0;
     private static final int HOME_MODE = 1;
     private static final int ENERGY = 2;
@@ -135,6 +139,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (ScheduleNotifications.OPEN_SCHEDULES.equals(getIntent().getAction())) page = SCHEDULES;
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
         getWindow().getDecorView().setSystemUiVisibility(
@@ -155,8 +160,18 @@ public final class MainActivity extends Activity {
                 ScheduleAlarm.plan(this);
                 render();
                 refresh();
+                if (ScheduleStore.list(this, owner).stream().anyMatch(MainActivity::activeSchedule)) {
+                    enableScheduleNotifications(true);
+                }
             });
         }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (!ScheduleNotifications.OPEN_SCHEDULES.equals(intent.getAction())) return;
+        page = SCHEDULES;
+        if (client != null && !busy) render();
     }
 
     @Override protected void onResume() {
@@ -619,6 +634,10 @@ public final class MainActivity extends Activity {
                 }
             }), 8);
         }
+        if (!ScheduleNotifications.enabled(this)) {
+            add(content, button("예약 결과 알림 켜기", false,
+                    view -> enableScheduleNotifications(false)), 12);
+        }
         add(content, button("+  예약 추가", true, view -> editSchedule(null)), 12);
         ScheduleStore.expireUnconfirmed(this, owner, System.currentTimeMillis());
         List<DeviceSchedule> schedules = ScheduleStore.list(this, owner);
@@ -628,6 +647,27 @@ public final class MainActivity extends Activity {
         }
         for (DeviceSchedule schedule : schedules) {
             renderScheduleCard(content, schedule, () -> editSchedule(schedule), null);
+        }
+    }
+
+    private void enableScheduleNotifications(boolean automatic) {
+        if (ScheduleNotifications.enabled(this)) return;
+        String permission = Manifest.permission.POST_NOTIFICATIONS;
+        boolean asked = preferences().getBoolean(ASKED_SCHEDULE_NOTIFICATIONS, false);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED
+                && (!asked || !automatic && shouldShowRequestPermissionRationale(permission))) {
+            preferences().edit().putBoolean(ASKED_SCHEDULE_NOTIFICATIONS, true).apply();
+            requestPermissions(new String[]{permission}, SCHEDULE_NOTIFICATION_PERMISSION);
+        } else if (!automatic) {
+            startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == SCHEDULE_NOTIFICATION_PERMISSION && client != null && page == SCHEDULES && !busy) {
+            renderPreservingScroll();
         }
     }
 
@@ -776,6 +816,7 @@ public final class MainActivity extends Activity {
             renderPreservingScroll();
             String next = schedule.enabled() ? " 다음 실행은 " + scheduleDate(schedule.nextAt) + "이에요." : "";
             message("예약을 저장했어요." + next, false);
+            enableScheduleNotifications(true);
         });
     }
 
