@@ -127,7 +127,7 @@ input{{border:1px solid #796981;padding:0 12px}} button{{border:0;background:#5d
 </form></main></html>""", status=status, headers={
         "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
-        "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "same-origin", "X-Content-Type-Options": "nosniff",
     })
 
 
