@@ -96,6 +96,16 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static final class BulkRefresh {
+        final SHome client;
+        final SHome.BulkOff result;
+
+        BulkRefresh(SHome client, SHome.BulkOff result) {
+            this.client = client;
+            this.result = result;
+        }
+    }
+
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(BACKGROUND);
@@ -789,7 +799,7 @@ public final class MainActivity extends Activity {
             (devices.get(index).heating ? heating : lights).add(index);
         }
         if (!lights.isEmpty()) {
-            sectionTitle("조명", lights, 0);
+            sectionTitle("조명", lights, false, 0);
             int columns = getResources().getConfiguration().screenWidthDp >= 360
                     && getResources().getConfiguration().fontScale <= 1.15f && lights.size() > 1 ? 2 : 1;
             for (int offset = 0; offset < lights.size(); offset += columns) {
@@ -805,12 +815,12 @@ public final class MainActivity extends Activity {
             }
         }
         if (!heating.isEmpty()) {
-            sectionTitle("난방", heating, lights.isEmpty() ? 0 : 24);
+            sectionTitle("난방", heating, true, lights.isEmpty() ? 0 : 24);
             for (int index : heating) renderHeating(index, schedules);
         }
     }
 
-    private void sectionTitle(String title, List<Integer> indices, int top) {
+    private void sectionTitle(String title, List<Integer> indices, boolean heating, int top) {
         LinearLayout section = new LinearLayout(this);
         section.setGravity(Gravity.CENTER_VERTICAL);
         TextView heading = text(title, 20, INK, true);
@@ -822,7 +832,47 @@ public final class MainActivity extends Activity {
         if (!summary.isEmpty()) {
             section.addView(text(summary, 12, active > 0 ? PRIMARY : MUTED, false), WRAP, WRAP);
         }
+        Button off = button(heating ? "난방 전체 끄기" : "일괄소등", false, view -> turnOffAll(heating));
+        off.setTextSize(12);
+        off.setPadding(dp(8), 0, dp(8), 0);
+        LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(WRAP, WRAP);
+        action.leftMargin = dp(8);
+        section.addView(off, action);
         add(content, section, top);
+    }
+
+    private void turnOffAll(boolean heating) {
+        SHome connection = client;
+        String accountOwner = owner;
+        String group = heating ? "난방" : "조명";
+        run(group + "을 끄고 상태를 확인하고 있어요.", () -> {
+            DeviceRefresh refreshed = readDevices(connection, accountOwner);
+            return new BulkRefresh(refreshed.client, refreshed.client.turnOff(refreshed.result, heating));
+        }, refreshed -> {
+            client = refreshed.client;
+            devicesLoaded = true;
+            SHome.BulkOff result = refreshed.result;
+            devices.clear();
+            devices.addAll(result.devices);
+            renderPreservingScroll();
+            if (result.blocked != null || result.partial || result.off != result.total) {
+                String summary = group + " " + result.off + "개 꺼짐 확인";
+                if (result.total > result.off) summary += " · " + (result.total - result.off) + "개 미확인";
+                if (result.blocked != null) {
+                    summary += "\n" + result.blocked.getMessage();
+                    if (result.blocked.retryAfterSeconds > 0) {
+                        summary += " 약 " + waitTime(result.blocked.retryAfterSeconds) + " 뒤에 다시 시도해 주세요.";
+                    }
+                } else if (result.partial) {
+                    summary += "\n일부 기기 상태를 읽지 못했어요.";
+                }
+                message(summary, true);
+            } else if (result.total == 0) {
+                message("조회된 " + group + " 기기가 없어요.", false);
+            } else {
+                message(group + " " + result.total + "개가 모두 꺼졌어요.", false);
+            }
+        });
     }
 
     private View lightTile(int index, List<DeviceSchedule> schedules) {

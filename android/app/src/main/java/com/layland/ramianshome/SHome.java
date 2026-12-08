@@ -104,6 +104,99 @@ final class SHome {
         }
     }
 
+    static final class BulkOff {
+        final List<Device> devices;
+        final int total, off;
+        final boolean partial;
+        final Failure blocked;
+
+        BulkOff(List<Device> devices, int total, int off, boolean partial, Failure blocked) {
+            this.devices = devices;
+            this.total = total;
+            this.off = off;
+            this.partial = partial;
+            this.blocked = blocked;
+        }
+    }
+
+    private static Map<String, Device> indexedDevices(List<Device> devices) {
+        Map<String, Device> indexed = new LinkedHashMap<>();
+        for (Device device : devices) {
+            indexed.put(device.type + "|" + device.parent + "|" + device.address, device);
+        }
+        return indexed;
+    }
+
+    private static int offCount(Map<String, Device> all, Map<String, Device> readings, boolean heating) {
+        int count = 0;
+        for (Map.Entry<String, Device> entry : all.entrySet()) {
+            Device actual = readings.get(entry.getKey());
+            if (entry.getValue().heating == heating && actual != null && Boolean.FALSE.equals(actual.on)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean blocksBatch(Failure error) {
+        return error.status == 401 || error.status == 403 || error.status == 429;
+    }
+
+    BulkOff turnOff(DeviceList initial, boolean heating) throws Exception {
+        Map<String, Device> all = indexedDevices(initial.devices);
+        Map<String, Device> readings = indexedDevices(initial.devices);
+        boolean sent = false;
+        boolean partial = initial.partial;
+        Failure blocked = null;
+        for (Device device : all.values()) {
+            if (device.heating != heating || Boolean.FALSE.equals(device.on)) continue;
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            sent = true;
+            try {
+                sendCommand(device, false, null);
+            } catch (Failure error) {
+                if (blocksBatch(error)) {
+                    blocked = error;
+                    break;
+                }
+            } catch (InterruptedException stopped) {
+                throw stopped;
+            } catch (Exception ignored) {
+                // A failed response can still follow a delivered command. Read back the device.
+            }
+        }
+        if (sent && blocked == null) {
+            boolean readback = false;
+            for (int wait : new int[]{1200, 2400}) {
+                Thread.sleep(wait);
+                try {
+                    DeviceList latest = devices();
+                    readings = indexedDevices(latest.devices);
+                    all.putAll(readings);
+                    partial = initial.partial || latest.partial;
+                    readback = true;
+                    if (offCount(all, readings, heating) == targetCount(all, heating)) break;
+                } catch (Failure error) {
+                    if (blocksBatch(error)) {
+                        blocked = error;
+                        break;
+                    }
+                } catch (InterruptedException stopped) {
+                    throw stopped;
+                } catch (Exception ignored) {
+                    // A second read can confirm commands after a transient error.
+                }
+            }
+            if (!readback) partial = true;
+        }
+        return new BulkOff(new ArrayList<>(all.values()), targetCount(all, heating),
+                offCount(all, readings, heating), partial, blocked);
+    }
+
+    private static int targetCount(Map<String, Device> devices, boolean heating) {
+        return (int) devices.values().stream().filter(device -> device.heating == heating).count();
+    }
+
     static List<JSONObject> rows(JSONObject source, String key) {
         List<JSONObject> items = new ArrayList<>();
         JSONArray array = source.optJSONArray(key);
@@ -454,7 +547,7 @@ final class SHome {
         throw new Failure("등록한 기기 상태를 읽지 못했어요.", 502);
     }
 
-    Device command(Device device, Boolean on, Double temperature) throws Exception {
+    private void sendCommand(Device device, Boolean on, Double temperature) throws Exception {
         if (temperature != null && (!device.heating ||
                 temperature < device.minimum() || temperature > 40 || temperature * 2 % 1 != 0)) {
             throw new Failure("이 기기의 희망 온도를 0.5°C 단위로 선택해 주세요.", 422);
@@ -491,6 +584,10 @@ final class SHome {
                     + device.address + "/" + operation, query("state", setting),
                     device.parent, device.address);
         }
+    }
+
+    Device command(Device device, Boolean on, Double temperature) throws Exception {
+        sendCommand(device, on, temperature);
         for (int wait : new int[]{1200, 2400}) {
             Thread.sleep(wait);
             try {
