@@ -49,6 +49,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -79,6 +80,7 @@ public final class MainActivity extends Activity {
     private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
     private static final String RETRY_AT = "login_retry_at";
     private static final int HOME = 0;
+    private static final int HOME_MODE = 1;
     private static final int ENERGY = 2;
     private static final int EXPENSES = 3;
     private static final int SCHEDULES = 4;
@@ -92,7 +94,7 @@ public final class MainActivity extends Activity {
     private LinearLayout content;
     private ScrollView scroll;
     private TextView status;
-    private TextView homeModeChip;
+    private Button homeModeChip;
     private int page;
     private int infoPage = ENERGY;
     private boolean busy;
@@ -108,6 +110,16 @@ public final class MainActivity extends Activity {
         DeviceRefresh(SHome client, SHome.DeviceList result) {
             this.client = client;
             this.result = result;
+        }
+    }
+
+    private static final class ModeChange {
+        final JSONObject mode;
+        final SHome.DeviceList devices;
+
+        ModeChange(JSONObject mode, SHome.DeviceList devices) {
+            this.mode = mode;
+            this.devices = devices;
         }
     }
 
@@ -284,13 +296,18 @@ public final class MainActivity extends Activity {
         heading.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1));
         homeModeChip = null;
         if (client != null) {
-            if (page == HOME) {
-                homeModeChip = text("", 13, primaryColor(), true);
+            if (page == HOME && client.isMhps()) {
+                homeModeChip = button("", false, view -> chooseHomeMode());
+                homeModeChip.setTextSize(13);
+                homeModeChip.setTextColor(primaryColor());
                 homeModeChip.setSingleLine(true);
-                homeModeChip.setMaxWidth(dp(104));
+                homeModeChip.setMinimumWidth(0);
+                homeModeChip.setMinWidth(0);
+                homeModeChip.setMaxWidth(dp(112));
                 homeModeChip.setEllipsize(TextUtils.TruncateAt.END);
-                homeModeChip.setPadding(dp(9), dp(5), dp(9), dp(5));
-                homeModeChip.setBackground(background(SOFT, 12));
+                homeModeChip.setCompoundDrawablePadding(dp(4));
+                homeModeChip.setCompoundDrawablesRelative(null, null,
+                        new ControlIcon(ControlIcon.CHEVRON_DOWN, primaryColor(), dp(14)), null);
                 heading.addView(homeModeChip, WRAP, WRAP);
                 updateHomeModeChip();
             }
@@ -545,7 +562,7 @@ public final class MainActivity extends Activity {
                 JSONObject result = connection.homeMode();
                 runOnUiThread(() -> {
                     if (isDestroyed() || client != connection) return;
-                    data[1] = result;
+                    data[HOME_MODE] = result;
                     updateHomeModeChip();
                 });
             } catch (Exception ignored) {
@@ -1189,20 +1206,69 @@ public final class MainActivity extends Activity {
 
     private void updateHomeModeChip() {
         if (homeModeChip == null) return;
-        JSONObject info = data[1];
-        String name = "";
-        if (info != null) {
-            String state = SHome.field(info, "state");
-            for (JSONObject option : SHome.rows(info, "modeList")) {
-                if (!state.isEmpty() && SHome.field(option, "code").equals(state)) {
-                    name = SHome.field(option, "name");
-                    break;
+        JSONObject info = data[HOME_MODE];
+        Map<String, String> options = SHome.homeModeOptions(info);
+        String name = options.get(info == null ? "" : SHome.field(info, "state"));
+        homeModeChip.setVisibility(options.isEmpty() ? View.GONE : View.VISIBLE);
+        if (name == null) name = "홈모드";
+        homeModeChip.setText(name);
+        homeModeChip.setContentDescription(name.equals("홈모드") ? "홈모드 변경" : "현재 " + name + ", 홈모드 변경");
+    }
+
+    private void chooseHomeMode() {
+        JSONObject info = data[HOME_MODE];
+        Map<String, String> options = SHome.homeModeOptions(info);
+        if (options.isEmpty() || info == null) return;
+        List<String> codes = new ArrayList<>(options.keySet());
+        String[] labels = options.values().toArray(new String[0]);
+        int current = codes.indexOf(SHome.field(info, "state"));
+        AlertDialog chooser = new AlertDialog.Builder(this)
+                .setTitle("홈모드 변경")
+                .setSingleChoiceItems(labels, current, (dialog, which) ->
+                        ((AlertDialog) dialog).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(which != current))
+                .setNegativeButton("취소", null)
+                .setPositiveButton("변경", (dialog, which) -> {
+                    int choice = ((AlertDialog) dialog).getListView().getCheckedItemPosition();
+                    if (choice >= 0 && choice != current) changeHomeMode(info, codes.get(choice), labels[choice]);
+                }).create();
+        showSheet(chooser);
+        chooser.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+    }
+
+    private void changeHomeMode(JSONObject available, String code, String label) {
+        SHome connection = client;
+        run("홈모드를 변경하고 있어요.", () -> {
+            JSONObject actual = connection.changeHomeMode(available, code);
+            SHome.DeviceList updated = null;
+            if (actual != null && code.equals(SHome.field(actual, "state"))) {
+                try {
+                    updated = connection.devices();
+                } catch (InterruptedException stopped) {
+                    throw stopped;
+                } catch (Exception ignored) {
+                    // Home mode was confirmed. A device refresh can be attempted separately.
                 }
             }
-        }
-        homeModeChip.setText(name);
-        homeModeChip.setContentDescription("현재 홈모드 " + name);
-        homeModeChip.setVisibility(name.isEmpty() ? View.GONE : View.VISIBLE);
+            return new ModeChange(actual, updated);
+        }, result -> {
+            if (result.mode != null) {
+                data[HOME_MODE] = result.mode;
+                updateHomeModeChip();
+            }
+            if (result.mode == null || !code.equals(SHome.field(result.mode, "state"))) {
+                message(label + " 모드로 바뀌었는지 확인하지 못했어요. 새로고침을 눌러 주세요.", true);
+                return;
+            }
+            if (result.devices != null && !result.devices.partial) {
+                devices.clear();
+                devices.addAll(result.devices.devices);
+                devicesLoaded = true;
+                renderPreservingScroll();
+            }
+            String note = result.devices == null || result.devices.partial
+                    ? " 기기 상태는 새로고침을 눌러 확인해 주세요." : "";
+            message(label + " 모드로 바뀌었어요." + note, false);
+        });
     }
 
     private static String amount(double amount, String unit) {

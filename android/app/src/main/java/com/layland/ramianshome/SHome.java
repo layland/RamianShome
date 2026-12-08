@@ -622,6 +622,43 @@ final class SHome {
         return mhps ? getMhps("homemode/list_and_state") : new JSONObject();
     }
 
+    static Map<String, String> homeModeOptions(JSONObject modes) {
+        Map<String, String> options = new LinkedHashMap<>();
+        if (modes == null) return options;
+        for (JSONObject item : rows(modes, "modeList")) {
+            String code = id(field(item, "code"));
+            String name = field(item, "name");
+            if (!code.isEmpty() && !name.isEmpty()) options.putIfAbsent(code, name);
+        }
+        return options;
+    }
+
+    JSONObject changeHomeMode(JSONObject available, String code) throws Exception {
+        if (!mhps || !homeModeOptions(available).containsKey(code)) {
+            throw new Failure("선택한 홈모드를 사용할 수 없어요. 새로고침을 눌러 주세요.", 422);
+        }
+        if (code.equals(field(available, "state"))) return available;
+        getMhps("homemode/check_and_control/" + code, code);
+        JSONObject latest = null;
+        for (int delay : new int[]{1000, 1800}) {
+            Thread.sleep(delay);
+            try {
+                JSONObject snapshot = homeMode();
+                if (field(snapshot, "state").isEmpty()) continue;
+                if (homeModeOptions(snapshot).isEmpty()) {
+                    snapshot.put("modeList", available.optJSONArray("modeList"));
+                }
+                latest = snapshot;
+                if (code.equals(field(snapshot, "state"))) break;
+            } catch (InterruptedException stopped) {
+                throw stopped;
+            } catch (Exception failure) {
+                stopOnLimit(failure);
+            }
+        }
+        return latest;
+    }
+
     JSONObject energy() throws Exception {
         if (mhps) return getMhps("contents/norems/energy/towmond");
         if (home.isEmpty()) return new JSONObject();
