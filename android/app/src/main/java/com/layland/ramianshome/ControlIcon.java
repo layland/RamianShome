@@ -11,6 +11,7 @@ import android.graphics.drawable.Drawable;
 final class ControlIcon extends Drawable {
     static final int HOME = 0, BILL = 1, REFRESH = 2, MORE = 3, CLOCK = 4;
     static final int POWER = 5, HELP = 6, CHECK = 7, MINUS = 8, PLUS = 9;
+    static final int BULB = 10, STATE_ON = 11, STATE_OFF = 12;
     private final int icon;
     private final int size;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -70,6 +71,20 @@ final class ControlIcon extends Drawable {
             case PLUS:
                 line(canvas, 7, 12, 17, 12);
                 line(canvas, 12, 7, 12, 17);
+                break;
+            case BULB:
+                canvas.drawArc(6, 3, 18, 15, 130, 280, false, paint);
+                line(canvas, 7, 13, 9, 16, 9, 18, 15, 18, 15, 16, 17, 13);
+                line(canvas, 10, 21, 14, 21);
+                break;
+            case STATE_ON:
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(12, 12, 8, paint);
+                break;
+            case STATE_OFF:
+                paint.setStrokeWidth(3.2f);
+                canvas.drawCircle(12, 12, 8, paint);
+                paint.setStrokeWidth(1.8f);
                 break;
             case MORE:
                 paint.setStyle(Paint.Style.FILL);

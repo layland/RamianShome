@@ -9,13 +9,17 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.Spannable;
+import android.text.SpannableString;
 import android.text.TextUtils;
+import android.text.style.AbsoluteSizeSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -24,6 +28,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.NumberPicker;
 import android.widget.ScrollView;
@@ -44,15 +49,18 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int BACKGROUND = 0xffedf2f6;
+    private static final int BACKGROUND = 0xfff5f6f1;
     private static final int CARD = 0xffffffff;
-    private static final int INK = 0xff172834;
-    private static final int MUTED = 0xff475d6a;
-    private static final int PRIMARY = 0xff0a5668;
-    private static final int SOFT = 0xffe1ebf2;
-    private static final int LIT = 0xffffe7ae;
-    private static final int LIGHT_ON = 0xff77530b;
-    private static final int WARM = 0xffdcebf9;
+    private static final int INK = 0xff202c25;
+    private static final int MUTED = 0xff57665d;
+    private static final int PRIMARY = 0xff236248;
+    private static final int SOFT = 0xffeaf1e9;
+    private static final int OUTLINE = 0xffe0e5dd;
+    private static final int LIT = 0xfffffbef;
+    private static final int LIGHT_ON = 0xff76500c;
+    private static final int LIGHT_TINT = 0xfff6e8ba;
+    private static final int WARM = 0xfff7fbf8;
+    private static final int WARM_OUTLINE = 0xffcfe2d3;
     private static final int ERROR = 0xff8e3c31;
     private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
@@ -145,6 +153,12 @@ public final class MainActivity extends Activity {
         return shape;
     }
 
+    private GradientDrawable surface(int color, int outline) {
+        GradientDrawable shape = background(color, 18);
+        shape.setStroke(dp(1), outline);
+        return shape;
+    }
+
     private LinearLayout column(int padding) {
         LinearLayout result = new LinearLayout(this);
         result.setOrientation(LinearLayout.VERTICAL);
@@ -171,6 +185,7 @@ public final class MainActivity extends Activity {
         result.setMinHeight(dp(48));
         result.setMinimumHeight(dp(48));
         result.setPadding(dp(10), 0, dp(10), 0);
+        result.setStateListAnimator(null);
         result.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
                 background(primary ? PRIMARY : SOFT, 16), null));
         result.setEnabled(!busy);
@@ -198,7 +213,7 @@ public final class MainActivity extends Activity {
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
-        content = column(page == HOME && client != null ? 12 : 16);
+        content = column(18);
         scroll.addView(content, MATCH, WRAP);
         root.addView(scroll, new LinearLayout.LayoutParams(MATCH, 0, 1));
         if (client == null) {
@@ -226,9 +241,9 @@ public final class MainActivity extends Activity {
     private void header() {
         LinearLayout heading = new LinearLayout(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        heading.setPadding(dp(16), dp(3), dp(8), dp(3));
+        heading.setPadding(dp(20), dp(8), dp(12), dp(5));
         String label = client == null || page == HOME ? "우리집" : page == SCHEDULES ? "예약" : "정보";
-        TextView title = text(label, 24, INK, true);
+        TextView title = text(label, 27, INK, true);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         heading.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1));
         homeModeChip = null;
@@ -266,9 +281,12 @@ public final class MainActivity extends Activity {
         ImageButton control = new ImageButton(this);
         control.setContentDescription(label);
         control.setTooltipText(label);
-        control.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d), background(fill, 16),
-                background(Color.WHITE, 24)));
+        control.setStateListAnimator(null);
+        control.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
+                new InsetDrawable(background(fill, 13), dp(4)),
+                new InsetDrawable(background(Color.WHITE, 13), dp(4))));
         control.setImageDrawable(new ControlIcon(icon, foreground, dp(22)));
+        control.setPadding(0, 0, 0, 0);
         control.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         control.setOnClickListener(view -> { if (!busy) action.run(); });
         control.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -378,8 +396,11 @@ public final class MainActivity extends Activity {
     }
 
     private void renderNavigation() {
+        View divider = new View(this);
+        divider.setBackgroundColor(OUTLINE);
+        root.addView(divider, MATCH, dp(1));
         LinearLayout tabs = new LinearLayout(this);
-        tabs.setPadding(dp(8), dp(6), dp(8), dp(6));
+        tabs.setPadding(dp(16), dp(5), dp(16), dp(5));
         tabs.setBackgroundColor(CARD);
         int[] routes = {HOME, SCHEDULES, infoPage};
         int[] icons = {ControlIcon.HOME, ControlIcon.CLOCK, ControlIcon.BILL};
@@ -766,7 +787,7 @@ public final class MainActivity extends Activity {
             (devices.get(index).heating ? heating : lights).add(index);
         }
         if (!lights.isEmpty()) {
-            sectionTitle("조명", 0);
+            sectionTitle("조명", lights, 0);
             int columns = getResources().getConfiguration().screenWidthDp >= 360
                     && getResources().getConfiguration().fontScale <= 1.15f && lights.size() > 1 ? 2 : 1;
             for (int offset = 0; offset < lights.size(); offset += columns) {
@@ -775,37 +796,62 @@ public final class MainActivity extends Activity {
                     int position = offset + column;
                     View tile = position < lights.size() ? lightTile(lights.get(position), schedules) : new View(this);
                     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, MATCH, 1);
-                    if (column > 0) params.leftMargin = dp(6);
+                    if (column > 0) params.leftMargin = dp(12);
                     row.addView(tile, params);
                 }
-                add(content, row, 6);
+                add(content, row, 10);
             }
         }
         if (!heating.isEmpty()) {
-            sectionTitle("난방", lights.isEmpty() ? 0 : 13);
+            sectionTitle("난방", heating, lights.isEmpty() ? 0 : 24);
             for (int index : heating) renderHeating(index, schedules);
         }
     }
 
-    private void sectionTitle(String title, int top) {
-        TextView heading = text(title, 18, INK, true);
+    private void sectionTitle(String title, List<Integer> indices, int top) {
+        LinearLayout section = new LinearLayout(this);
+        section.setGravity(Gravity.CENTER_VERTICAL);
+        TextView heading = text(title, 20, INK, true);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
-        add(content, heading, top);
+        section.addView(heading, new LinearLayout.LayoutParams(0, WRAP, 1));
+        long active = indices.stream().filter(index -> Boolean.TRUE.equals(devices.get(index).on)).count();
+        String summary = active > 0 ? active + "개 켜짐" : indices.stream()
+                .allMatch(index -> Boolean.FALSE.equals(devices.get(index).on)) ? "모두 꺼짐" : "";
+        if (!summary.isEmpty()) {
+            section.addView(text(summary, 12, active > 0 ? PRIMARY : MUTED, false), WRAP, WRAP);
+        }
+        add(content, section, top);
     }
 
     private View lightTile(int index, List<DeviceSchedule> schedules) {
         SHome.Device device = devices.get(index);
-        LinearLayout tile = new LinearLayout(this);
-        tile.setGravity(Gravity.CENTER_VERTICAL);
-        tile.setMinimumHeight(dp(58));
-        tile.setPadding(dp(9), dp(3), dp(2), dp(3));
-        tile.setBackground(background(Boolean.TRUE.equals(device.on) ? LIT : CARD, 16));
-        TextView name = text(device.name, 14, INK, true);
+        boolean on = Boolean.TRUE.equals(device.on);
+        LinearLayout tile = column(0);
+        tile.setPadding(dp(12), dp(11), dp(8), dp(5));
+        tile.setBackground(surface(on ? LIT : CARD, on ? LIGHT_TINT : OUTLINE));
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView symbol = new ImageView(this);
+        symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        symbol.setImageDrawable(new ControlIcon(ControlIcon.BULB, on ? LIGHT_ON : MUTED, dp(19)));
+        symbol.setScaleType(ImageView.ScaleType.CENTER);
+        symbol.setBackground(background(on ? LIGHT_TINT : SOFT, 10));
+        LinearLayout.LayoutParams symbolSize = new LinearLayout.LayoutParams(dp(34), dp(34));
+        symbolSize.rightMargin = dp(8);
+        heading.addView(symbol, symbolSize);
+        LinearLayout identity = column(0);
+        TextView name = text(device.name, 16, INK, true);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
-        tile.addView(name, new LinearLayout.LayoutParams(0, WRAP, 1));
-        tile.addView(powerButton(index, device));
-        tile.addView(scheduleIcon(device, schedules));
+        add(identity, name, 0);
+        add(identity, powerStatus(device), 1);
+        heading.addView(identity, new LinearLayout.LayoutParams(0, WRAP, 1));
+        add(tile, heading, 0);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        actions.addView(powerButton(index, device));
+        buttonWithGap(actions, scheduleIcon(device, schedules), 4);
+        add(tile, actions, 5);
         return tile;
     }
 
@@ -813,11 +859,29 @@ public final class MainActivity extends Activity {
         return device.on == null ? "상태 확인 안 됨" : device.on ? "켜짐" : "꺼짐";
     }
 
+    private TextView powerStatus(SHome.Device device) {
+        boolean on = Boolean.TRUE.equals(device.on);
+        int color = on ? (device.heating ? PRIMARY : LIGHT_ON) : MUTED;
+        TextView label = text(powerLabel(device), 12, color, true);
+        if (device.on != null) {
+            label.setCompoundDrawables(new ControlIcon(on ? ControlIcon.STATE_ON : ControlIcon.STATE_OFF,
+                    color, dp(10)), null, null, null);
+            label.setCompoundDrawablePadding(dp(3));
+        }
+        return label;
+    }
+
+    private void buttonWithGap(LinearLayout row, View button, int gap) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(48), dp(48));
+        params.leftMargin = dp(gap);
+        row.addView(button, params);
+    }
+
     private View powerButton(int index, SHome.Device device) {
         boolean on = Boolean.TRUE.equals(device.on);
         String action = device.on == null ? "전원 선택" : on ? "끄기" : "켜기";
         ImageButton control = iconButton(device.name + " " + powerLabel(device) + ", " + action,
-                device.on == null ? ControlIcon.HELP : ControlIcon.POWER, on ? Color.WHITE : INK,
+                device.on == null ? ControlIcon.HELP : ControlIcon.POWER, on ? Color.WHITE : MUTED,
                 on ? (device.heating ? PRIMARY : LIGHT_ON) : SOFT, () -> {
                     if (device.on == null) {
                         new AlertDialog.Builder(this).setTitle(device.name + " 전원")
@@ -841,57 +905,62 @@ public final class MainActivity extends Activity {
 
     private void renderHeating(int index, List<DeviceSchedule> schedules) {
         SHome.Device device = devices.get(index);
+        boolean on = Boolean.TRUE.equals(device.on);
         LinearLayout panel = column(0);
-        panel.setPadding(dp(9), dp(1), dp(5), dp(3));
-        panel.setBackground(background(Boolean.TRUE.equals(device.on) ? WARM : CARD, 16));
-        add(content, panel, 6);
+        panel.setMinimumHeight(dp(76));
+        panel.setPadding(dp(13), dp(9), dp(8), dp(9));
+        panel.setGravity(Gravity.CENTER_VERTICAL);
+        panel.setBackground(surface(on ? WARM : CARD, on ? WARM_OUTLINE : OUTLINE));
+        add(content, panel, 10);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout identity = column(0);
         TextView name = text(device.name, 16, INK, true);
-        top.addView(name, new LinearLayout.LayoutParams(0, WRAP, 1));
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        add(identity, name, 0);
+        add(identity, powerStatus(device), 2);
+        top.addView(identity, new LinearLayout.LayoutParams(0, WRAP, 1));
         float fontScale = getResources().getConfiguration().fontScale;
         int width = getResources().getConfiguration().screenWidthDp;
-        boolean singleRow = width >= 476 && fontScale <= 1.15f;
-        boolean stacked = width < 310 || fontScale > 1.35f;
+        boolean stacked = width < 352 || fontScale > 1.2f;
         LinearLayout current = column(0);
-        add(current, text("현재", 11, MUTED, true), 0);
+        TextView currentLabel = text("현재", 11, MUTED, false);
+        currentLabel.setGravity(Gravity.CENTER);
+        add(current, currentLabel, 0);
         String reading = device.current == null ? "—" : amount(device.current, "") + "°";
         TextView currentValue = text(reading, 19, INK, true);
+        currentValue.setGravity(Gravity.CENTER);
         currentValue.setContentDescription(device.name + " 현재 온도 " + reading);
         add(current, currentValue, 0);
-        TextView targetLabel = text("희망", 11, MUTED, true);
-        if (!stacked) {
-            LinearLayout.LayoutParams currentSize = new LinearLayout.LayoutParams(WRAP, WRAP);
-            currentSize.rightMargin = dp(7);
-            top.addView(current, currentSize);
-        }
-        if (singleRow) {
-            View stepper = temperatureControl(index, device, () -> {});
-            LinearLayout setting = column(0);
-            targetLabel.setGravity(Gravity.CENTER);
-            add(setting, targetLabel, 0);
-            add(setting, stepper, 0);
-            top.addView(setting, WRAP, WRAP);
-        } else if (!stacked) {
-            top.addView(temperatureButton(index, device), WRAP, WRAP);
-        }
-        top.addView(powerButton(index, device));
-        top.addView(scheduleIcon(device, schedules));
+        LinearLayout temperatures = stacked ? new LinearLayout(this) : top;
+        temperatures.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams currentSize = new LinearLayout.LayoutParams(WRAP, WRAP);
+        currentSize.leftMargin = dp(stacked ? 0 : 6);
+        currentSize.rightMargin = dp(10);
+        current.setMinimumWidth(dp(46));
+        temperatures.addView(current, currentSize);
+        temperatures.addView(temperatureButton(index, device), WRAP, WRAP);
+        buttonWithGap(top, powerButton(index, device), stacked ? 0 : 5);
+        buttonWithGap(top, scheduleIcon(device, schedules), 2);
         add(panel, top, 0);
         if (stacked) {
-            add(panel, current, 4);
-            add(panel, temperatureButton(index, device), 2);
+            add(panel, temperatures, 8);
         }
     }
 
     private View temperatureButton(int index, SHome.Device device) {
         String value = device.target == null ? "—" : amount(device.target, "") + "°";
-        Button target = button("희망\n" + value, false, view -> openTemperature(index, device));
-        target.setPadding(dp(6), 0, dp(6), 0);
+        Button target = button("", false, view -> openTemperature(index, device));
+        SpannableString label = new SpannableString("희망\n" + value);
+        label.setSpan(new AbsoluteSizeSpan(11, true), 0, 2, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        label.setSpan(new AbsoluteSizeSpan(17, true), 3, label.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        target.setText(label);
+        target.setPadding(dp(8), dp(3), dp(8), dp(3));
         target.setSingleLine(false);
         target.setMaxLines(2);
-        target.setMinWidth(dp(52));
-        target.setMinimumWidth(dp(52));
+        target.setMinWidth(dp(55));
+        target.setMinimumWidth(dp(55));
         target.setMinHeight(dp(48));
         target.setContentDescription(device.name + " 희망 온도 " + value + ", 조절");
         return target;
