@@ -8,8 +8,10 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -19,7 +21,8 @@ import android.text.InputType;
 import android.text.Spannable;
 import android.text.SpannableString;
 import android.text.TextUtils;
-import android.text.style.AbsoluteSizeSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -49,16 +52,21 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int BACKGROUND = 0xfff5f6f1;
+    private static final int BACKGROUND = 0xfff7f7f2;
     private static final int CARD = 0xffffffff;
     private static final int INK = 0xff202c25;
     private static final int MUTED = 0xff57665d;
-    private static final int PRIMARY = 0xff236248;
+    private static final int PRIMARY = 0xff20563d;
     private static final int SOFT = 0xffeaf1e9;
     private static final int OUTLINE = 0xffe0e5dd;
-    private static final int ACTIVE_CARD = 0xffd9efdc;
-    private static final int ACTIVE_OUTLINE = 0xffa9d2b1;
-    private static final int ACTIVE_ICON = 0xffc4e5ca;
+    private static final int ACTIVE_CARD = 0xffdcefe0;
+    private static final int ACTIVE_OUTLINE = 0xffa5c9af;
+    private static final int ACTIVE_ICON = 0xffcde6d3;
+    private static final int CONTROL_OUTLINE = 0xff758a7c;
+    private static final int TOUCH_SIZE = 48;
+    private static final int CONTROL_GAP = 8;
+    private static final int CARD_GAP = 12;
+    private static final int SCREEN_GUTTER = 16;
     private static final int ERROR = 0xff8e3c31;
     private static final int ERROR_BACKGROUND = 0xfff8ebe7;
     private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
@@ -162,14 +170,14 @@ public final class MainActivity extends Activity {
         return shape;
     }
 
-    private GradientDrawable surface(int color, int outline) {
-        GradientDrawable shape = background(color, 18);
+    private GradientDrawable surface(int color, int outline, int radius) {
+        GradientDrawable shape = background(color, radius);
         shape.setStroke(dp(1), outline);
         return shape;
     }
 
     private GradientDrawable deviceSurface(boolean on) {
-        return surface(on ? ACTIVE_CARD : CARD, on ? ACTIVE_OUTLINE : OUTLINE);
+        return surface(on ? ACTIVE_CARD : CARD, on ? ACTIVE_OUTLINE : OUTLINE, 22);
     }
 
     private LinearLayout column(int padding) {
@@ -195,8 +203,8 @@ public final class MainActivity extends Activity {
         result.setTextSize(14);
         result.setTextColor(primary ? Color.WHITE : INK);
         result.setAllCaps(false);
-        result.setMinHeight(dp(48));
-        result.setMinimumHeight(dp(48));
+        result.setMinHeight(dp(TOUCH_SIZE));
+        result.setMinimumHeight(dp(TOUCH_SIZE));
         result.setPadding(dp(10), 0, dp(10), 0);
         result.setStateListAnimator(null);
         result.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
@@ -221,7 +229,10 @@ public final class MainActivity extends Activity {
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
-        content = column(18);
+        content = column(SCREEN_GUTTER);
+        if (client != null && page == HOME) {
+            content.setPadding(dp(SCREEN_GUTTER), dp(8), dp(SCREEN_GUTTER), dp(16));
+        }
         scroll.addView(content, MATCH, WRAP);
         root.addView(scroll, new LinearLayout.LayoutParams(MATCH, 0, 1));
         if (client == null) {
@@ -256,9 +267,9 @@ public final class MainActivity extends Activity {
     private void header() {
         LinearLayout heading = new LinearLayout(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        heading.setPadding(dp(20), dp(8), dp(12), dp(5));
+        heading.setPadding(dp(20), dp(10), dp(12), dp(8));
         String label = client == null || page == HOME ? "우리집" : page == SCHEDULES ? "예약" : "정보";
-        TextView title = text(label, 27, INK, true);
+        TextView title = text(label, 30, INK, true);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         heading.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1));
         homeModeChip = null;
@@ -304,7 +315,7 @@ public final class MainActivity extends Activity {
         control.setPadding(0, 0, 0, 0);
         control.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         control.setOnClickListener(view -> { if (!busy) action.run(); });
-        control.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        control.setLayoutParams(new LinearLayout.LayoutParams(dp(TOUCH_SIZE), dp(TOUCH_SIZE)));
         return control;
     }
 
@@ -414,7 +425,7 @@ public final class MainActivity extends Activity {
         divider.setBackgroundColor(OUTLINE);
         root.addView(divider, MATCH, dp(1));
         LinearLayout tabs = new LinearLayout(this);
-        tabs.setPadding(dp(16), dp(5), dp(16), dp(5));
+        tabs.setPadding(dp(SCREEN_GUTTER), dp(4), dp(SCREEN_GUTTER), dp(4));
         tabs.setBackgroundColor(CARD);
         int[] routes = {HOME, SCHEDULES, infoPage};
         int[] icons = {ControlIcon.HOME, ControlIcon.CLOCK, ControlIcon.BILL};
@@ -427,12 +438,17 @@ public final class MainActivity extends Activity {
             tab.setTextSize(12);
             tab.setTextColor(selected ? PRIMARY : MUTED);
             tab.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
-            tab.setPadding(dp(2), dp(8), dp(2), dp(5));
-            tab.setCompoundDrawablePadding(dp(3));
-            tab.setCompoundDrawables(null, new ControlIcon(icons[i], selected ? PRIMARY : MUTED, dp(20)),
-                    null, null);
+            tab.setPadding(dp(2), dp(4), dp(2), dp(4));
+            tab.setCompoundDrawablePadding(dp(2));
+            GradientDrawable indicator = background(selected ? ACTIVE_ICON : Color.TRANSPARENT, 16);
+            indicator.setSize(dp(56), dp(28));
+            LayerDrawable tabIcon = new LayerDrawable(new Drawable[]{
+                    indicator, new ControlIcon(icons[i], selected ? PRIMARY : MUTED, dp(20))});
+            tabIcon.setLayerSize(1, dp(20), dp(20));
+            tabIcon.setLayerGravity(1, Gravity.CENTER);
+            tab.setCompoundDrawablesWithIntrinsicBounds(null, tabIcon, null, null);
             tab.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
-                    background(selected ? SOFT : CARD, 18), null));
+                    background(CARD, 18), null));
             LinearLayout.LayoutParams dims = new LinearLayout.LayoutParams(0, WRAP, 1);
             dims.rightMargin = i == routes.length - 1 ? 0 : dp(3);
             tabs.addView(tab, dims);
@@ -816,10 +832,10 @@ public final class MainActivity extends Activity {
                     int position = offset + column;
                     View tile = position < lights.size() ? lightTile(lights.get(position), schedules) : new View(this);
                     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, MATCH, 1);
-                    if (column > 0) params.leftMargin = dp(12);
+                    if (column > 0) params.setMarginStart(dp(CARD_GAP));
                     row.addView(tile, params);
                 }
-                add(content, row, 10);
+                add(content, row, CARD_GAP);
             }
         }
         if (!heating.isEmpty()) {
@@ -831,20 +847,23 @@ public final class MainActivity extends Activity {
     private void sectionTitle(String title, List<Integer> indices, boolean heating, int top) {
         LinearLayout section = new LinearLayout(this);
         section.setGravity(Gravity.CENTER_VERTICAL);
-        TextView heading = text(title, 20, INK, true);
+        LinearLayout identity = column(0);
+        TextView heading = text(title, 22, INK, true);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
-        section.addView(heading, new LinearLayout.LayoutParams(0, WRAP, 1));
+        add(identity, heading, 0);
         long active = indices.stream().filter(index -> Boolean.TRUE.equals(devices.get(index).on)).count();
         String summary = active > 0 ? active + "개 켜짐" : indices.stream()
-                .allMatch(index -> Boolean.FALSE.equals(devices.get(index).on)) ? "모두 꺼짐" : "";
-        if (!summary.isEmpty()) {
-            section.addView(text(summary, 12, active > 0 ? PRIMARY : MUTED, false), WRAP, WRAP);
-        }
+                .allMatch(index -> Boolean.FALSE.equals(devices.get(index).on)) ? "모두 꺼짐" : "상태 확인 필요";
+        add(identity, text(summary, 13, active > 0 ? PRIMARY : MUTED, true), 0);
+        section.addView(identity, new LinearLayout.LayoutParams(0, WRAP, 1));
         Button off = button(heating ? "난방 전체 끄기" : "일괄소등", false, view -> turnOffAll(heating));
-        off.setTextSize(12);
-        off.setPadding(dp(8), 0, dp(8), 0);
+        off.setTextSize(13);
+        off.setPadding(dp(12), dp(6), dp(12), dp(6));
+        off.setMaxWidth(dp(152));
+        off.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
+                surface(CARD, CONTROL_OUTLINE, 16), null));
         LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(WRAP, WRAP);
-        action.leftMargin = dp(8);
+        action.setMarginStart(dp(CONTROL_GAP));
         section.addView(off, action);
         add(content, section, top);
     }
@@ -888,7 +907,7 @@ public final class MainActivity extends Activity {
         SHome.Device device = devices.get(index);
         boolean on = Boolean.TRUE.equals(device.on);
         LinearLayout tile = column(0);
-        tile.setPadding(dp(12), dp(11), dp(8), dp(5));
+        tile.setPadding(dp(16), dp(14), dp(12), dp(10));
         tile.setBackground(deviceSurface(on));
         LinearLayout heading = new LinearLayout(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
@@ -897,11 +916,11 @@ public final class MainActivity extends Activity {
         symbol.setImageDrawable(new ControlIcon(ControlIcon.BULB, on ? PRIMARY : MUTED, dp(19)));
         symbol.setScaleType(ImageView.ScaleType.CENTER);
         symbol.setBackground(background(on ? ACTIVE_ICON : SOFT, 10));
-        LinearLayout.LayoutParams symbolSize = new LinearLayout.LayoutParams(dp(34), dp(34));
-        symbolSize.rightMargin = dp(8);
+        LinearLayout.LayoutParams symbolSize = new LinearLayout.LayoutParams(dp(36), dp(36));
+        symbolSize.setMarginEnd(dp(8));
         heading.addView(symbol, symbolSize);
         LinearLayout identity = column(0);
-        TextView name = text(device.name, 16, INK, true);
+        TextView name = text(device.name, 17, INK, true);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
         add(identity, name, 0);
@@ -911,8 +930,8 @@ public final class MainActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         actions.addView(powerButton(index, device));
-        buttonWithGap(actions, scheduleIcon(device, schedules), 4);
-        add(tile, actions, 5);
+        buttonWithGap(actions, scheduleIcon(device, schedules));
+        add(tile, actions, CONTROL_GAP);
         return tile;
     }
 
@@ -923,18 +942,18 @@ public final class MainActivity extends Activity {
     private TextView powerStatus(SHome.Device device) {
         boolean on = Boolean.TRUE.equals(device.on);
         int color = on ? PRIMARY : MUTED;
-        TextView label = text(powerLabel(device), 12, color, true);
+        TextView label = text(powerLabel(device), 13, color, true);
         if (device.on != null) {
-            label.setCompoundDrawables(new ControlIcon(on ? ControlIcon.STATE_ON : ControlIcon.STATE_OFF,
+            label.setCompoundDrawablesRelative(new ControlIcon(on ? ControlIcon.STATE_ON : ControlIcon.STATE_OFF,
                     color, dp(10)), null, null, null);
-            label.setCompoundDrawablePadding(dp(3));
+            label.setCompoundDrawablePadding(dp(4));
         }
         return label;
     }
 
-    private void buttonWithGap(LinearLayout row, View button, int gap) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(48), dp(48));
-        params.leftMargin = dp(gap);
+    private void buttonWithGap(LinearLayout row, View button) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(TOUCH_SIZE), dp(TOUCH_SIZE));
+        params.setMarginStart(dp(CONTROL_GAP));
         row.addView(button, params);
     }
 
@@ -960,7 +979,7 @@ public final class MainActivity extends Activity {
         boolean active = schedules.stream().anyMatch(schedule -> activeSchedule(schedule)
                 && ScheduleEditor.sameDevice(schedule.device, device));
         return iconButton(device.name + (active ? " 예약 있음, 예약 열기" : " 예약"),
-                ControlIcon.CLOCK, active ? PRIMARY : MUTED, Color.TRANSPARENT,
+                ControlIcon.CLOCK, active ? PRIMARY : MUTED, active ? ACTIVE_ICON : Color.TRANSPARENT,
                 () -> openDeviceSchedules(device));
     }
 
@@ -968,15 +987,15 @@ public final class MainActivity extends Activity {
         SHome.Device device = devices.get(index);
         boolean on = Boolean.TRUE.equals(device.on);
         LinearLayout panel = column(0);
-        panel.setMinimumHeight(dp(76));
-        panel.setPadding(dp(13), dp(9), dp(8), dp(9));
+        panel.setMinimumHeight(dp(80));
+        panel.setPadding(dp(16), dp(10), dp(10), dp(10));
         panel.setGravity(Gravity.CENTER_VERTICAL);
         panel.setBackground(deviceSurface(on));
-        add(content, panel, 10);
+        add(content, panel, CARD_GAP);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout identity = column(0);
-        TextView name = text(device.name, 16, INK, true);
+        TextView name = text(device.name, 17, INK, true);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
         add(identity, name, 0);
@@ -984,26 +1003,27 @@ public final class MainActivity extends Activity {
         top.addView(identity, new LinearLayout.LayoutParams(0, WRAP, 1));
         float fontScale = getResources().getConfiguration().fontScale;
         int width = getResources().getConfiguration().screenWidthDp;
-        boolean stacked = width < 352 || fontScale > 1.2f;
+        boolean stacked = width < 360 || fontScale > 1.15f;
         LinearLayout current = column(0);
-        TextView currentLabel = text("현재", 11, MUTED, false);
+        TextView currentLabel = text("현재", 12, MUTED, false);
         currentLabel.setGravity(Gravity.CENTER);
         add(current, currentLabel, 0);
         String reading = device.current == null ? "—" : amount(device.current, "") + "°";
-        TextView currentValue = text(reading, 19, INK, true);
+        TextView currentValue = text(reading, 22, INK, true);
         currentValue.setGravity(Gravity.CENTER);
+        currentValue.setFontFeatureSettings("tnum");
         currentValue.setContentDescription(device.name + " 현재 온도 " + reading);
         add(current, currentValue, 0);
         LinearLayout temperatures = stacked ? new LinearLayout(this) : top;
         temperatures.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams currentSize = new LinearLayout.LayoutParams(WRAP, WRAP);
-        currentSize.leftMargin = dp(stacked ? 0 : 6);
-        currentSize.rightMargin = dp(10);
+        currentSize.setMarginStart(dp(stacked ? 0 : CONTROL_GAP));
+        currentSize.setMarginEnd(dp(CONTROL_GAP));
         current.setMinimumWidth(dp(46));
         temperatures.addView(current, currentSize);
         temperatures.addView(temperatureButton(index, device), WRAP, WRAP);
-        buttonWithGap(top, powerButton(index, device), stacked ? 0 : 5);
-        buttonWithGap(top, scheduleIcon(device, schedules), 2);
+        buttonWithGap(top, powerButton(index, device));
+        buttonWithGap(top, scheduleIcon(device, schedules));
         add(panel, top, 0);
         if (stacked) {
             add(panel, temperatures, 8);
@@ -1014,15 +1034,18 @@ public final class MainActivity extends Activity {
         String value = device.target == null ? "—" : amount(device.target, "") + "°";
         Button target = button("", false, view -> openTemperature(index, device));
         SpannableString label = new SpannableString("희망\n" + value);
-        label.setSpan(new AbsoluteSizeSpan(11, true), 0, 2, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-        label.setSpan(new AbsoluteSizeSpan(17, true), 3, label.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        label.setSpan(new RelativeSizeSpan(0.86f), 0, 2, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        label.setSpan(new RelativeSizeSpan(1.36f), 3, label.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        label.setSpan(new StyleSpan(Typeface.BOLD), 3, label.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         target.setText(label);
-        target.setPadding(dp(8), dp(3), dp(8), dp(3));
+        target.setFontFeatureSettings("tnum");
+        target.setPadding(dp(8), dp(4), dp(8), dp(4));
         target.setSingleLine(false);
         target.setMaxLines(2);
-        target.setMinWidth(dp(55));
-        target.setMinimumWidth(dp(55));
-        target.setMinHeight(dp(48));
+        target.setMinWidth(dp(64));
+        target.setMinimumWidth(dp(64));
+        target.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
+                surface(CARD, CONTROL_OUTLINE, 14), null));
         target.setContentDescription(device.name + " 희망 온도 " + value + ", 조절");
         return target;
     }
