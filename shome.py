@@ -407,7 +407,9 @@ class SHome:
             await asyncio.sleep(pause)
             try:
                 updated = await self.state(device, action)
-            except SHomeError:
+            except SHomeError as error:
+                if error.code == "cloud_auth":
+                    raise
                 continue
             self.devices[device.id] = updated
             actual = updated.target if action == "temperature" else updated.on

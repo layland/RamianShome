@@ -15,7 +15,7 @@ from workers import DurableObject, WorkerEntrypoint, Response
 
 from shome import Device, SHome, SHomeError
 
-SESSION_LIFETIME = 1800
+SESSION_LIFETIME = 90 * 24 * 60 * 60
 COOKIE = "shome_session"
 INSTALL = "shome_install"
 
@@ -119,6 +119,11 @@ class Session(DurableObject):
             try:
                 return await self.handle(request)
             except SHomeError as error:
+                if error.code == "cloud_auth":
+                    await self.storage.delete("session")
+                    await self.storage.deleteAlarm()
+                    return response({"message": "직방 로그인이 만료됐어요. 다시 로그인해 주세요.", "code": "session"},
+                                    401, cookies=[set_cookie(COOKIE, "", 0)])
                 return response({"message": str(error), "code": error.code}, error.status)
 
     async def handle(self, request):
@@ -138,7 +143,9 @@ class Session(DurableObject):
         stored = json.loads(raw)
         if stored["expires"] <= time.time():
             await self.storage.deleteAll()
-            return response({"message": "sHome에 다시 로그인해 주세요.", "code": "session"}, 401)
+            await self.storage.deleteAlarm()
+            return response({"message": "sHome에 다시 로그인해 주세요.", "code": "session"}, 401,
+                            cookies=[set_cookie(COOKIE, "", 0)])
         if (method, route) == ("POST", "/api/logout"):
             await self.storage.deleteAll()
             await self.storage.deleteAlarm()
@@ -170,7 +177,7 @@ class Session(DurableObject):
         session = self.pack(client)
         await self.storage.put("session", json.dumps(session))
         await self.storage.setAlarm(int(session["expires"] * 1000))
-        return response(result)
+        return response(result, cookies=[set_cookie(COOKIE, cookie(request, COOKIE), SESSION_LIFETIME)])
 
     @staticmethod
     def pack(client):
@@ -203,7 +210,7 @@ class Session(DurableObject):
             await self.env.SESSION.getByName("session:" + previous).fetch(
                 "https://session.internal/api/logout", method="POST")
         return response({"protocol": client.protocol}, cookies=[
-            set_cookie(COOKIE, token), set_cookie(INSTALL, install, 31536000)])
+            set_cookie(COOKIE, token, SESSION_LIFETIME), set_cookie(INSTALL, install, 31536000)])
 
     async def alarm(self):
         async with self.lock:
