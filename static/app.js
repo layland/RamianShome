@@ -1,6 +1,8 @@
 const signIn = document.querySelector("#sign-in");
 const dashboard = document.querySelector("#dashboard");
-const connection = document.querySelector("#connection");
+const settings = document.querySelector("#settings");
+const deviceDialog = document.querySelector("#device-dialog");
+const createInvite = document.querySelector("#create-invite");
 const loginForm = document.querySelector("#login-form");
 const loginButton = document.querySelector("#login-button");
 const loginError = document.querySelector("#login-error");
@@ -50,12 +52,11 @@ function setSession(session) {
   currentSession = session;
   signIn.hidden = Boolean(session);
   dashboard.hidden = !session;
-  connection.classList.toggle("connected", Boolean(session));
-  connection.replaceChildren(element("i"), session ? "sHome 연결됨" : "연결 대기");
-  if (session) {
-    const type = session.protocol === "mhps" ? "MHPS" : "레거시";
-    document.querySelector("#account-type").textContent = `${type} 세대 · 조명과 난방의 동작을 확인하세요.`;
-  } else {
+  refreshButton.hidden = !session;
+  logoutButton.hidden = !session;
+  settings.hidden = !session && createInvite.hidden;
+  settings.open = false;
+  if (!session) {
     document.querySelector("#lights-list").replaceChildren();
     document.querySelector("#heat-list").replaceChildren();
     document.querySelector("#lights-count").textContent = "";
@@ -84,72 +85,99 @@ function setBusy(value) {
 
 function deviceCard(device) {
   const card = element("article", undefined, "device-card");
-  const row = element("div", undefined, "device-row");
-  const info = element("div");
+  card.dataset.state = String(device.on);
+  const info = element("div", undefined, "device-info");
   info.append(element("h3", device.name, "device-name"));
-  const detail = [];
-  if (device.room && device.room !== device.name) detail.push(device.room);
-  detail.push(device.on === null ? "전원 상태 확인 안 됨" : (device.on ? "켜짐" : "꺼짐"));
-  if (device.kind === "heat" && device.current !== null) detail.push(`현재 ${device.current}°C`);
-  info.append(element("p", detail.join(" · "), "device-status"));
-  row.append(info);
-
-  if (device.on === null) {
-    for (const on of [true, false]) {
-      row.append(powerButton(device, card, on));
-    }
-  } else {
-    row.append(powerButton(device, card, !device.on));
-  }
-  card.append(row);
-
+  const status = device.on == null ? "상태 확인 안 됨" : (device.on ? "켜짐" : "꺼짐");
+  info.append(element("p", device.on == null ? status : ((device.on ? "● " : "○ ") + status), "device-status"));
+  card.append(info);
   if (device.kind === "heat") {
+    const current = element("div", undefined, "temperature");
+    current.append(element("span", "현재"), element("strong", degrees(device.current)));
+    const target = element("button", undefined, "temperature temperature-target");
+    target.type = "button";
+    target.dataset.control = "temperature";
+    target.setAttribute("aria-label", `${device.name} 희망 온도 ${degrees(device.target)}, 조절`);
+    target.append(element("span", "희망"), element("strong", degrees(device.target)));
+    target.addEventListener("click", () => openDeviceDialog(device, card, "temperature"));
+    card.append(current, target);
+  }
+  const power = element("button", device.on == null ? "?" : undefined, "device-power");
+  power.type = "button";
+  power.dataset.control = "power";
+  if (device.on != null) {
+    const icon = element("span", undefined, "power-icon");
+    icon.setAttribute("aria-hidden", "true");
+    power.append(icon);
+  }
+  power.setAttribute("aria-label", `${device.name} ${status}, ${device.on == null ? "전원 선택" : device.on ? "끄기" : "켜기"}`);
+  power.addEventListener("click", () => device.on == null
+    ? openDeviceDialog(device, card, "power") : sendControl(device, card, "power", !device.on));
+  card.append(power);
+  return card;
+}
+
+function degrees(value) {
+  return value == null ? "—" : `${value}°`;
+}
+
+function openDeviceDialog(device, card, action) {
+  const panel = deviceDialog.querySelector("#device-dialog-content");
+  panel.replaceChildren();
+  deviceDialog.querySelector("h2").textContent = `${device.name} ${action === "power" ? "전원" : "희망 온도"}`;
+  if (action === "power") {
+    const controls = element("div", undefined, "device-temp");
+    for (const on of [true, false]) {
+      const button = element("button", on ? "켜기" : "끄기", "secondary");
+      button.type = "button";
+      button.addEventListener("click", () => {
+        deviceDialog.close();
+        sendControl(device, card, "power", on);
+      });
+      controls.append(button);
+    }
+    panel.append(controls);
+  } else {
     const form = element("form", undefined, "device-temp");
     const input = element("input");
-    input.id = `temperature-${device.id}`;
     input.type = "number";
     input.inputMode = "numeric";
     input.required = true;
     input.min = device.minimum;
     input.max = device.maximum;
     input.step = 1;
-    input.placeholder = "°C";
     input.value = device.target ?? "";
     input.setAttribute("aria-label", `${device.name} 희망 온도(섭씨)`);
-    const label = element("label", "희망 온도");
-    label.htmlFor = input.id;
-    const apply = element("button", "적용", "secondary");
+    const apply = element("button", "적용", "primary");
     apply.type = "submit";
-    apply.dataset.control = "temperature";
-    form.addEventListener("submit", (event) => {
+    form.addEventListener("submit", event => {
       event.preventDefault();
+      deviceDialog.close();
       sendControl(device, card, "temperature", input.valueAsNumber);
     });
-    form.append(label, input, apply);
-    card.append(form);
+    form.append(input, apply);
+    panel.append(form);
   }
-  return card;
+  deviceDialog.showModal();
 }
 
-function powerButton(device, card, on) {
-  const button = element("button", on ? "켜기" : "끄기", "device-power");
-  button.type = "button";
-  button.dataset.control = "power";
-  button.dataset.on = String(device.on);
-  button.setAttribute("aria-label", `${device.name} ${on ? "켜기" : "끄기"}`);
-  button.addEventListener("click", () => sendControl(device, card, "power", on));
-  return button;
+function updateSectionSummary(section) {
+  const cards = [...document.querySelectorAll(`#${section}-list .device-card`)];
+  const count = cards.filter(card => card.dataset.state === "true").length;
+  const summary = document.querySelector(`#${section}-count`);
+  summary.dataset.active = String(count > 0);
+  summary.textContent = count ? `${count}개 켜짐` : cards.some(card => card.dataset.state === "null")
+    ? "상태 확인 필요" : cards.length ? "모두 꺼짐" : "";
 }
 
 function renderDevices(devices) {
   for (const [kind, section] of [["light", "lights"], ["heat", "heat"]]) {
     const title = kind === "light" ? "조명" : "난방";
     const list = document.querySelector(`#${section}-list`);
-    const entries = devices.filter((device) => device.kind === kind);
-    document.querySelector(`#${section}-count`).textContent = `${entries.length}대`;
-    list.replaceChildren();
-    for (const device of entries) list.append(deviceCard(device));
-    if (!entries.length) list.append(element("p", `조회된 ${title} 기기가 없어요.`, "empty"));
+    const entries = devices.filter(device => device.kind === kind);
+    list.replaceChildren(...entries.map(deviceCard));
+    if (!entries.length) list.append(element("p", `${title} 기기가 없어요.`, "empty"));
+    updateSectionSummary(section);
   }
 }
 
@@ -162,10 +190,8 @@ async function discover() {
     renderDevices(result.devices);
     if (result.partial) {
       feedback(dashboardFeedback, "일부 기기의 상태를 읽지 못했어요. 다시 조회하거나 직방 앱에서 상태를 확인해 주세요.", true);
-    } else if (!result.devices.length) {
-      feedback(dashboardFeedback, "로그인은 성공했지만 제어할 조명이나 난방 기기를 찾지 못했어요.");
     } else {
-      feedback(dashboardFeedback, `기기 ${result.devices.length}대를 읽었습니다. 조명이나 난방을 하나씩 조작해 보세요.`);
+      feedback(dashboardFeedback);
     }
   } catch (error) {
     handleSessionError(error);
@@ -184,12 +210,14 @@ async function sendControl(device, card, action, value) {
     if (result.device) {
       const updated = deviceCard(result.device);
       card.replaceWith(updated);
+      updateSectionSummary(device.kind === "light" ? "lights" : "heat");
       focusTarget = updated.querySelector(`[data-control="${action}"]`);
     } else {
       focusTarget = card.querySelector(`[data-control="${action}"]`);
     }
     if (result.confirmed) {
-      feedback(dashboardFeedback, `${device.name} · sHome에서 반영을 확인했어요.`);
+      const change = action === "temperature" ? `희망 온도를 ${value}°C로 설정했어요.` : value ? "켜졌어요." : "꺼졌어요.";
+      feedback(dashboardFeedback, `${device.name} ${change}`);
     } else {
       feedback(dashboardFeedback, `${device.name} · 명령을 보냈지만 반영이 확인되지 않았어요. 실제 기기를 보거나 새로고침해 주세요.`, true);
     }
@@ -223,14 +251,13 @@ loginForm.addEventListener("submit", async (event) => {
   } finally {
     password.value = "";
     loginButton.disabled = false;
-    const arrow = element("span", "→");
-    arrow.setAttribute("aria-hidden", "true");
-    loginButton.replaceChildren("sHome 연결", arrow);
+    loginButton.textContent = "로그인";
   }
 });
 
 refreshButton.addEventListener("click", discover);
 logoutButton.addEventListener("click", async () => {
+  settings.open = false;
   if (busy) return;
   setBusy(true);
   try {
@@ -253,18 +280,18 @@ request("/api/session").then((session) => {
 });
 
 
-const familyInvite = document.querySelector("#family-invite");
-const createInvite = document.querySelector("#create-invite");
 const inviteDialog = document.querySelector("#invite-dialog");
 const inviteMessage = document.querySelector("#invite-message");
 const inviteFeedback = document.querySelector("#invite-feedback");
 const copyInvite = document.querySelector("#copy-invite");
 
 request("/api/family").then(result => {
-  familyInvite.hidden = !result.canInvite;
+  createInvite.hidden = !result.canInvite;
+  settings.hidden = !currentSession && !result.canInvite;
 }).catch(() => {});
 
 createInvite.addEventListener("click", async () => {
+  settings.open = false;
   createInvite.disabled = true;
   inviteMessage.value = "";
   copyInvite.hidden = true;
