@@ -56,11 +56,9 @@ public final class MainActivity extends Activity {
     private static final int PRIMARY = 0xff236248;
     private static final int SOFT = 0xffeaf1e9;
     private static final int OUTLINE = 0xffe0e5dd;
-    private static final int LIT = 0xfffffbef;
-    private static final int LIGHT_ON = 0xff76500c;
-    private static final int LIGHT_TINT = 0xfff6e8ba;
-    private static final int WARM = 0xfff7fbf8;
-    private static final int WARM_OUTLINE = 0xffcfe2d3;
+    private static final int ACTIVE_CARD = 0xffd9efdc;
+    private static final int ACTIVE_OUTLINE = 0xffa9d2b1;
+    private static final int ACTIVE_ICON = 0xffc4e5ca;
     private static final int ERROR = 0xff8e3c31;
     private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
@@ -157,6 +155,10 @@ public final class MainActivity extends Activity {
         GradientDrawable shape = background(color, 18);
         shape.setStroke(dp(1), outline);
         return shape;
+    }
+
+    private GradientDrawable deviceSurface(boolean on) {
+        return surface(on ? ACTIVE_CARD : CARD, on ? ACTIVE_OUTLINE : OUTLINE);
     }
 
     private LinearLayout column(int padding) {
@@ -828,14 +830,14 @@ public final class MainActivity extends Activity {
         boolean on = Boolean.TRUE.equals(device.on);
         LinearLayout tile = column(0);
         tile.setPadding(dp(12), dp(11), dp(8), dp(5));
-        tile.setBackground(surface(on ? LIT : CARD, on ? LIGHT_TINT : OUTLINE));
+        tile.setBackground(deviceSurface(on));
         LinearLayout heading = new LinearLayout(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
         ImageView symbol = new ImageView(this);
         symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        symbol.setImageDrawable(new ControlIcon(ControlIcon.BULB, on ? LIGHT_ON : MUTED, dp(19)));
+        symbol.setImageDrawable(new ControlIcon(ControlIcon.BULB, on ? PRIMARY : MUTED, dp(19)));
         symbol.setScaleType(ImageView.ScaleType.CENTER);
-        symbol.setBackground(background(on ? LIGHT_TINT : SOFT, 10));
+        symbol.setBackground(background(on ? ACTIVE_ICON : SOFT, 10));
         LinearLayout.LayoutParams symbolSize = new LinearLayout.LayoutParams(dp(34), dp(34));
         symbolSize.rightMargin = dp(8);
         heading.addView(symbol, symbolSize);
@@ -861,7 +863,7 @@ public final class MainActivity extends Activity {
 
     private TextView powerStatus(SHome.Device device) {
         boolean on = Boolean.TRUE.equals(device.on);
-        int color = on ? (device.heating ? PRIMARY : LIGHT_ON) : MUTED;
+        int color = on ? PRIMARY : MUTED;
         TextView label = text(powerLabel(device), 12, color, true);
         if (device.on != null) {
             label.setCompoundDrawables(new ControlIcon(on ? ControlIcon.STATE_ON : ControlIcon.STATE_OFF,
@@ -882,7 +884,7 @@ public final class MainActivity extends Activity {
         String action = device.on == null ? "전원 선택" : on ? "끄기" : "켜기";
         ImageButton control = iconButton(device.name + " " + powerLabel(device) + ", " + action,
                 device.on == null ? ControlIcon.HELP : ControlIcon.POWER, on ? Color.WHITE : MUTED,
-                on ? (device.heating ? PRIMARY : LIGHT_ON) : SOFT, () -> {
+                on ? PRIMARY : SOFT, () -> {
                     if (device.on == null) {
                         new AlertDialog.Builder(this).setTitle(device.name + " 전원")
                                 .setItems(new String[]{"켜기", "끄기"},
@@ -910,7 +912,7 @@ public final class MainActivity extends Activity {
         panel.setMinimumHeight(dp(76));
         panel.setPadding(dp(13), dp(9), dp(8), dp(9));
         panel.setGravity(Gravity.CENTER_VERTICAL);
-        panel.setBackground(surface(on ? WARM : CARD, on ? WARM_OUTLINE : OUTLINE));
+        panel.setBackground(deviceSurface(on));
         add(content, panel, 10);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
