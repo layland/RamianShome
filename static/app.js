@@ -40,6 +40,7 @@ async function request(path, { method = "GET", body } = {}) {
   if (!response.ok) {
     const error = new Error(result.message || "요청에 실패했어요. 잠시 뒤 다시 시도해 주세요.");
     error.code = result.code;
+    if (error.code === "family") window.location.replace("/");
     throw error;
   }
   return result;

@@ -53,9 +53,14 @@ python -m uvicorn app:app --host 127.0.0.1 --port 3000
 
 `bash scripts/cloudflare.sh dev`로 기존 웹 화면과 Python Worker를 함께 실행합니다.
 `bash scripts/cloudflare.sh deploy --dry-run`으로 배포 구성을 확인할 수 있습니다.
-배포하려면 Cloudflare 계정 인증과 사용할 호스트 이름이 필요합니다. 설정은
-`workers.dev`와 공개 미리보기 URL을 비활성화합니다. 가족이 사용할 호스트에는
-Cloudflare Access로 가족 계정만 허용한 뒤 연결합니다.
+배포하려면 Cloudflare 계정 인증이 필요합니다. `workers.dev` 주소를 사용하며
+공개 미리보기 주소는 꺼져 있습니다. Worker의 **Settings → Variables and Secrets**에서
+`FAMILY_ACCESS_CODE`를 **Secret** 유형으로 저장하세요. 코드는 다른 곳에 쓰지 않는
+임의의 16~128자로 설정합니다. 코드가 없으면 웹앱은 열리지 않습니다.
+
+가족은 처음 접속할 때 코드와 각 기기의 sHome 로그인 정보를 입력합니다.
+가족 코드 인증은 브라우저에 90일간 남고, Secret 값을 바꾸면 기존 가족 인증이 만료됩니다.
+코드는 GitHub 파일에 저장하지 않습니다.
 
 웹 버전은 로그인, 조명 전원과 난방 전원·온도 제어를 제공합니다. 비밀번호는
 로그인 요청에만 사용합니다. 로그인 토큰과 기기 목록은 Durable Object에 저장되고,

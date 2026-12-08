@@ -1,13 +1,14 @@
 """Cloudflare entry point for the existing RamianShome web interface."""
 import asyncio
 import hashlib
+import hmac
 import json
 import re
 import secrets
 import time
 from dataclasses import asdict
 from http.cookies import SimpleCookie
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from js import AbortSignal, Headers, Object, Request as JSRequest, fetch as js_fetch
 from pyodide.ffi import to_js
@@ -18,6 +19,10 @@ from shome import Device, SHome, SHomeError
 SESSION_LIFETIME = 90 * 24 * 60 * 60
 COOKIE = "shome_session"
 INSTALL = "shome_install"
+FAMILY_COOKIE = "__Host-ramian_family"
+FAMILY_LIFETIME = 90 * 24 * 60 * 60
+FAMILY_WINDOW = 15 * 60
+FAMILY_ATTEMPTS = 8
 
 
 def response(data, status=200, cookies=()):
@@ -74,10 +79,83 @@ async def body(request):
     return value
 
 
+def family_signature(code, payload):
+    return hmac.new(code.encode(), ("ramianshome-family-v1:" + payload).encode(), hashlib.sha256).hexdigest()
+
+
+def family_authorized(request, code):
+    value = cookie(request, FAMILY_COOKIE)
+    match = re.fullmatch(r"([0-9]{1,12}\.[0-9a-f]{32})\.([0-9a-f]{64})", value)
+    if not match:
+        return False
+    payload, signature = match.groups()
+    return int(payload.split(".", 1)[0]) > time.time() and hmac.compare_digest(
+        signature, family_signature(code, payload))
+
+
+def family_page(message="", status=200):
+    return Response(f"""<!doctype html>
+<html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>우리집 · 가족 접속</title>
+<style>
+body{{margin:0;padding:24px;min-height:85vh;display:grid;place-items:center;background:#faf7f2;color:#292633;font:16px system-ui,sans-serif}}
+main{{width:min(100%,360px);box-sizing:border-box;background:white;border-radius:24px;padding:28px}}
+h1{{margin:0 0 20px;font-size:30px}} label{{display:block;font-weight:600}} p{{color:#8e3c31}}
+input,button{{display:block;box-sizing:border-box;width:100%;min-height:48px;border-radius:12px;font:inherit;margin-top:10px}}
+input{{border:1px solid #796981;padding:0 12px}} button{{border:0;background:#5d4389;color:white;font-weight:700}}
+</style><main><h1>우리집</h1>
+<form method="post" action="/family">
+<label for="code">가족 접속 코드</label>
+<input id="code" name="code" type="password" maxlength="128" autocomplete="current-password" required>
+<p role="status">{message}</p><button type="submit">열기</button>
+</form></main></html>""", status=status, headers={
+        "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+        "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+    })
+
+
+async def unlock_family(request, env, code, origin):
+    content_type = (request.headers.get("Content-Type") or "").split(";", 1)[0]
+    if (request.headers.get("Origin") != origin or content_type != "application/x-www-form-urlencoded"
+            or request.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}):
+        return family_page("이 화면에서 다시 시도해 주세요.", 403)
+    raw = await request.text()
+    if len(raw) > 1024:
+        return family_page("접속 코드를 확인해 주세요.", 400)
+    entered = parse_qs(raw).get("code", [""])[0]
+    if not 1 <= len(entered) <= 128:
+        return family_page("접속 코드를 확인해 주세요.", 400)
+    ip = request.headers.get("CF-Connecting-IP") or "unknown"
+    key = hashlib.sha256(ip.encode()).hexdigest()
+    limit = await env.SESSION.getByName("family:" + key).fetch(
+        "https://session.internal/internal/family-attempt", method="POST")
+    if limit.status != 200:
+        return family_page("시도 횟수가 많아요. 15분 뒤 다시 시도해 주세요.", 429)
+    if not hmac.compare_digest(entered.encode(), code.encode()):
+        return family_page("접속 코드가 맞지 않아요.", 401)
+    payload = f"{int(time.time()) + FAMILY_LIFETIME}.{secrets.token_hex(16)}"
+    return Response("", status=303, headers={
+        "Location": "/", "Cache-Control": "no-store",
+        "Set-Cookie": set_cookie(FAMILY_COOKIE, payload + "." + family_signature(code, payload), FAMILY_LIFETIME),
+    })
+
+
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
         url = urlsplit(request.url)
         route = url.path
+        code = getattr(self.env, "FAMILY_ACCESS_CODE", None)
+        if not isinstance(code, str) or not 16 <= len(code) <= 128:
+            return Response("가족 접속 코드를 설정하는 중이에요.", status=503,
+                            headers={"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"})
+        if (request.method, route) == ("POST", "/family"):
+            return await unlock_family(request, self.env, code, f"{url.scheme}://{url.netloc}")
+        if not family_authorized(request, code):
+            if route == "/" and request.method == "GET":
+                return family_page()
+            return response({"message": "홈 화면에서 가족 접속 코드를 입력해 주세요.", "code": "family"}, 401)
         if not route.startswith("/api/"):
             if route not in {"/", "/static/app.js", "/static/styles.css", "/static/living-room.jpg"}:
                 return Response("Not found", status=404)
@@ -129,6 +207,17 @@ class Session(DurableObject):
     async def handle(self, request):
         route = urlsplit(request.url).path
         method = request.method
+        if (method, route) == ("POST", "/internal/family-attempt"):
+            now = int(time.time())
+            bucket = json.loads(await self.storage.get("familyAttempts") or "[0,0]")
+            expires, attempts = bucket
+            if expires <= now:
+                expires, attempts = now + FAMILY_WINDOW, 0
+            if attempts >= FAMILY_ATTEMPTS:
+                return response({"ok": False}, 429)
+            await self.storage.put("familyAttempts", json.dumps([expires, attempts + 1]))
+            await self.storage.setAlarm(expires * 1000)
+            return response({"ok": True})
         if (method, route) == ("POST", "/internal/session"):
             raw = await request.text()
             await self.storage.put("session", raw)
@@ -215,7 +304,11 @@ class Session(DurableObject):
     async def alarm(self):
         async with self.lock:
             stored = await self.storage.get("session")
-            expires = json.loads(stored)["expires"] if stored else float(await self.storage.get("retryAt") or 0)
+            if stored:
+                expires = json.loads(stored)["expires"]
+            else:
+                family = json.loads(await self.storage.get("familyAttempts") or "[0,0]")
+                expires = max(family[0], float(await self.storage.get("retryAt") or 0))
             if expires > time.time():
                 await self.storage.setAlarm(int(expires * 1000) + 1)
             else:
