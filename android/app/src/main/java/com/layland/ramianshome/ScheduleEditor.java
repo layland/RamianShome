@@ -21,7 +21,6 @@ import java.util.Locale;
 import static com.layland.ramianshome.MainActivity.CARD;
 import static com.layland.ramianshome.MainActivity.INK;
 import static com.layland.ramianshome.MainActivity.MUTED;
-import static com.layland.ramianshome.MainActivity.PRIMARY;
 import static com.layland.ramianshome.MainActivity.SOFT;
 
 final class ScheduleEditor {
@@ -233,7 +232,7 @@ final class ScheduleEditor {
     private void markSelected(Button button, boolean selected) {
         button.setSelected(selected);
         button.setTextColor(selected ? Color.WHITE : INK);
-        button.setBackgroundTintList(ColorStateList.valueOf(selected ? PRIMARY : SOFT));
+        button.setBackgroundTintList(ColorStateList.valueOf(selected ? activity.primaryColor() : SOFT));
         if (Build.VERSION.SDK_INT >= 30) button.setStateDescription(selected ? "선택됨" : "선택 안 됨");
     }
 

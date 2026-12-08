@@ -53,17 +53,22 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int BACKGROUND = 0xfff7f7f2;
+    private static final int BACKGROUND = 0xfffaf7f2;
     static final int CARD = 0xffffffff;
-    static final int INK = 0xff202c25;
-    static final int MUTED = 0xff57665d;
-    static final int PRIMARY = 0xff20563d;
-    static final int SOFT = 0xffeaf1e9;
-    private static final int OUTLINE = 0xffe0e5dd;
-    private static final int ACTIVE_CARD = 0xffdcefe0;
-    private static final int ACTIVE_OUTLINE = 0xffa5c9af;
-    private static final int ACTIVE_ICON = 0xffcde6d3;
-    private static final int CONTROL_OUTLINE = 0xff758a7c;
+    static final int INK = 0xff292633;
+    static final int MUTED = 0xff5f596a;
+    static final int SOFT = 0xfff0ebf5;
+    private static final int SELECTED_SURFACE = 0xffe8dcf5;
+    private static final int OUTLINE = 0xffe6dfe9;
+    private static final int CONTROL_OUTLINE = 0xff796981;
+    private static final int RIPPLE = 0x262f2440;
+    private static final int POWER_ON = 0xff087349;
+    private static final int POWER_OFF = 0xff49566e;
+    private static final int POWER_UNKNOWN = 0xff81551f;
+    private static final int UNKNOWN_SURFACE = 0xfff6e8d5;
+    private static final int ACTIVE_CARD = 0xffcdefd9;
+    private static final int ACTIVE_OUTLINE = 0xff86ba9f;
+    private static final int ACTIVE_ICON = 0xffb8e4c7;
     private static final int TOUCH_SIZE = 48;
     private static final int CONTROL_GAP = 8;
     private static final int CARD_GAP = 12;
@@ -164,6 +169,10 @@ public final class MainActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    int primaryColor() {
+        return getColor(R.color.app_accent);
+    }
+
     GradientDrawable background(int color, int radius) {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
@@ -208,8 +217,8 @@ public final class MainActivity extends Activity {
         result.setMinimumHeight(dp(TOUCH_SIZE));
         result.setPadding(dp(10), 0, dp(10), 0);
         result.setStateListAnimator(null);
-        result.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
-                background(primary ? PRIMARY : SOFT, 16), null));
+        result.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE),
+                background(primary ? primaryColor() : SOFT, 16), null));
         result.setEnabled(!busy);
         result.setOnClickListener(view -> { if (!busy) action.onClick(view); });
         return result;
@@ -276,7 +285,7 @@ public final class MainActivity extends Activity {
         homeModeChip = null;
         if (client != null) {
             if (page == HOME) {
-                homeModeChip = text("", 13, PRIMARY, true);
+                homeModeChip = text("", 13, primaryColor(), true);
                 homeModeChip.setSingleLine(true);
                 homeModeChip.setMaxWidth(dp(104));
                 homeModeChip.setEllipsize(TextUtils.TruncateAt.END);
@@ -309,7 +318,7 @@ public final class MainActivity extends Activity {
         control.setContentDescription(label);
         control.setTooltipText(label);
         control.setStateListAnimator(null);
-        control.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
+        control.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE),
                 new InsetDrawable(background(fill, 13), dp(4)),
                 new InsetDrawable(background(Color.WHITE, 13), dp(4))));
         control.setImageDrawable(new ControlIcon(icon, foreground, dp(22)));
@@ -437,18 +446,18 @@ public final class MainActivity extends Activity {
             Button tab = button(labels[i], false, view -> showPage(next));
             tab.setSelected(selected);
             tab.setTextSize(12);
-            tab.setTextColor(selected ? PRIMARY : MUTED);
+            tab.setTextColor(selected ? primaryColor() : MUTED);
             tab.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
             tab.setPadding(dp(2), dp(4), dp(2), dp(4));
             tab.setCompoundDrawablePadding(dp(2));
-            GradientDrawable indicator = background(selected ? ACTIVE_ICON : Color.TRANSPARENT, 16);
+            GradientDrawable indicator = background(selected ? SELECTED_SURFACE : Color.TRANSPARENT, 16);
             indicator.setSize(dp(56), dp(28));
             LayerDrawable tabIcon = new LayerDrawable(new Drawable[]{
-                    indicator, new ControlIcon(icons[i], selected ? PRIMARY : MUTED, dp(20))});
+                    indicator, new ControlIcon(icons[i], selected ? primaryColor() : MUTED, dp(20))});
             tabIcon.setLayerSize(1, dp(20), dp(20));
             tabIcon.setLayerGravity(1, Gravity.CENTER);
             tab.setCompoundDrawablesWithIntrinsicBounds(null, tabIcon, null, null);
-            tab.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
+            tab.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE),
                     background(CARD, 18), null));
             LinearLayout.LayoutParams dims = new LinearLayout.LayoutParams(0, WRAP, 1);
             dims.rightMargin = i == routes.length - 1 ? 0 : dp(3);
@@ -620,16 +629,16 @@ public final class MainActivity extends Activity {
         top.addView(clock, new LinearLayout.LayoutParams(0, WRAP, 1));
         Switch enabled = new Switch(this);
         enabled.setText(active ? "사용 중" : "중지됨");
-        enabled.setTextColor(active ? PRIMARY : MUTED);
+        enabled.setTextColor(active ? primaryColor() : MUTED);
         enabled.setTextSize(13);
         enabled.setSwitchPadding(dp(8));
         enabled.setMinimumHeight(dp(TOUCH_SIZE));
         enabled.setContentDescription(schedule.device.name + " " + time + " 예약");
         enabled.setChecked(active);
         enabled.setThumbTintList(new ColorStateList(new int[][]{
-                {android.R.attr.state_checked}, {}}, new int[]{PRIMARY, MUTED}));
+                {android.R.attr.state_checked}, {}}, new int[]{primaryColor(), MUTED}));
         enabled.setTrackTintList(new ColorStateList(new int[][]{
-                {android.R.attr.state_checked}, {}}, new int[]{ACTIVE_ICON, OUTLINE}));
+                {android.R.attr.state_checked}, {}}, new int[]{SELECTED_SURFACE, OUTLINE}));
         enabled.setOnCheckedChangeListener((control, checked) -> {
             if (deviceSheet != null) deviceSheet.dismiss();
             toggleSchedule(schedule);
@@ -870,13 +879,13 @@ public final class MainActivity extends Activity {
         long active = indices.stream().filter(index -> Boolean.TRUE.equals(devices.get(index).on)).count();
         String summary = active > 0 ? active + "개 켜짐" : indices.stream()
                 .allMatch(index -> Boolean.FALSE.equals(devices.get(index).on)) ? "모두 꺼짐" : "상태 확인 필요";
-        add(identity, text(summary, 13, active > 0 ? PRIMARY : MUTED, true), 0);
+        add(identity, text(summary, 13, active > 0 ? POWER_ON : MUTED, true), 0);
         section.addView(identity, new LinearLayout.LayoutParams(0, WRAP, 1));
         Button off = button(heating ? "난방 전체 끄기" : "일괄소등", false, view -> turnOffAll(heating));
         off.setTextSize(13);
         off.setPadding(dp(12), dp(6), dp(12), dp(6));
         off.setMaxWidth(dp(152));
-        off.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
+        off.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE),
                 surface(CARD, CONTROL_OUTLINE, 16), null));
         LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(WRAP, WRAP);
         action.setMarginStart(dp(CONTROL_GAP));
@@ -929,9 +938,9 @@ public final class MainActivity extends Activity {
         heading.setGravity(Gravity.CENTER_VERTICAL);
         ImageView symbol = new ImageView(this);
         symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        symbol.setImageDrawable(new ControlIcon(ControlIcon.BULB, on ? PRIMARY : MUTED, dp(19)));
+        symbol.setImageDrawable(new ControlIcon(ControlIcon.BULB, powerColor(device.on), dp(19)));
         symbol.setScaleType(ImageView.ScaleType.CENTER);
-        symbol.setBackground(background(on ? ACTIVE_ICON : SOFT, 10));
+        symbol.setBackground(background(device.on == null ? UNKNOWN_SURFACE : on ? ACTIVE_ICON : SOFT, 10));
         LinearLayout.LayoutParams symbolSize = new LinearLayout.LayoutParams(dp(36), dp(36));
         symbolSize.setMarginEnd(dp(8));
         heading.addView(symbol, symbolSize);
@@ -955,9 +964,14 @@ public final class MainActivity extends Activity {
         return device.on == null ? "상태 확인 안 됨" : device.on ? "켜짐" : "꺼짐";
     }
 
+    private static int powerColor(Boolean on) {
+        if (on == null) return POWER_UNKNOWN;
+        return on ? POWER_ON : POWER_OFF;
+    }
+
     private TextView powerStatus(SHome.Device device) {
         boolean on = Boolean.TRUE.equals(device.on);
-        int color = on ? PRIMARY : MUTED;
+        int color = powerColor(device.on);
         TextView label = text(powerLabel(device), 13, color, true);
         if (device.on != null) {
             label.setCompoundDrawablesRelative(new ControlIcon(on ? ControlIcon.STATE_ON : ControlIcon.STATE_OFF,
@@ -977,8 +991,9 @@ public final class MainActivity extends Activity {
         boolean on = Boolean.TRUE.equals(device.on);
         String action = device.on == null ? "전원 선택" : on ? "끄기" : "켜기";
         ImageButton control = iconButton(device.name + " " + powerLabel(device) + ", " + action,
-                device.on == null ? ControlIcon.HELP : ControlIcon.POWER, on ? Color.WHITE : MUTED,
-                on ? PRIMARY : SOFT, () -> {
+                device.on == null ? ControlIcon.HELP : ControlIcon.POWER,
+                device.on == null ? POWER_UNKNOWN : Color.WHITE,
+                device.on == null ? UNKNOWN_SURFACE : powerColor(device.on), () -> {
                     if (device.on == null) {
                         new AlertDialog.Builder(this).setTitle(device.name + " 전원")
                                 .setItems(new String[]{"켜기", "끄기"},
@@ -995,7 +1010,8 @@ public final class MainActivity extends Activity {
         boolean active = schedules.stream().anyMatch(schedule -> activeSchedule(schedule)
                 && ScheduleEditor.sameDevice(schedule.device, device));
         return iconButton(device.name + (active ? " 예약 있음, 예약 열기" : " 예약"),
-                ControlIcon.CLOCK, active ? PRIMARY : MUTED, active ? ACTIVE_ICON : Color.TRANSPARENT,
+                ControlIcon.CLOCK, active ? primaryColor() : MUTED,
+                active ? SELECTED_SURFACE : Color.TRANSPARENT,
                 () -> openDeviceSchedules(device));
     }
 
@@ -1060,7 +1076,7 @@ public final class MainActivity extends Activity {
         target.setMaxLines(2);
         target.setMinWidth(dp(64));
         target.setMinimumWidth(dp(64));
-        target.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24213e4d),
+        target.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE),
                 surface(CARD, CONTROL_OUTLINE, 14), null));
         target.setContentDescription(device.name + " 희망 온도 " + value + ", 조절");
         return target;
@@ -1086,7 +1102,7 @@ public final class MainActivity extends Activity {
         int start = Math.max(minSteps, Math.min(maxSteps, (int) Math.round(baseline * 2)));
         int[] steps = {-1};
         ImageButton apply = iconButton(device.name + " 희망 온도 적용", ControlIcon.CHECK,
-                Color.WHITE, PRIMARY, () -> {
+                Color.WHITE, primaryColor(), () -> {
                     onApply.run();
                     control(index, device, null, steps[0] / 2.0);
                 });
