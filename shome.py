@@ -29,10 +29,16 @@ LEGACY_MODELS = {"TD00000069": "light", "TD00000075": "heater"}
 
 
 class SHomeError(Exception):
-    def __init__(self, message: str, code: str = "cloud", status: int = 502):
+    def __init__(self, message: str, code: str = "cloud", status: int = 502, *, retry_after: int = 0):
         super().__init__(message)
         self.code = code
         self.status = status
+        self.retry_after = retry_after
+
+
+def login_wait_message(seconds: int) -> str:
+    wait = f"{math.ceil(seconds / 60)}분" if seconds >= 60 else f"{seconds}초"
+    return f"sHome 로그인이 제한됐어요. 약 {wait} 뒤에 다시 시도해 주세요."
 
 
 @dataclass(frozen=True)
@@ -184,9 +190,10 @@ class SHome:
         token = data.get("accessToken")
         if not isinstance(token, str) or not token:
             lock = number(data.get("loginLimitTimeCeil"))
-            if lock and lock > 0:
-                raise SHomeError(f"sHome 로그인이 제한되어 있어요. 약 {math.ceil(lock)}분 뒤 다시 시도해 주세요.", "login", 401)
             result = data.get("result")
+            if (lock and lock > 0) or str(result) in {"1", "2"}:
+                delay = math.ceil(lock) * 60 if lock and lock > 0 else 600
+                raise SHomeError(login_wait_message(delay), "login", 401, retry_after=delay)
             suffix = f" (코드 {result})" if re.fullmatch(r"-?[0-9]{1,8}", str(result)) else ""
             raise SHomeError("sHome 로그인에 실패했어요. 공식 앱의 아이디와 비밀번호를 확인해 주세요." + suffix, "login", 401)
 

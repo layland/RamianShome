@@ -1,7 +1,33 @@
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
-from shome import Device, SHome
+from shome import Device, SHome, SHomeError
+
+
+class LoginLimitTest(IsolatedAsyncioTestCase):
+    async def test_uses_server_lock_duration(self):
+        client = SHome(None)
+        with patch.object(client, "request", side_effect=[{}, {"loginLimitTimeCeil": "10"}]):
+            with self.assertRaises(SHomeError) as caught:
+                await client.login("fixture", "fixture", "0011223344556677")
+        self.assertEqual(caught.exception.retry_after, 600)
+        self.assertIn("10분", str(caught.exception))
+
+    async def test_known_lock_codes_default_to_ten_minutes(self):
+        client = SHome(None)
+        for result in (1, "2"):
+            with self.subTest(result=result):
+                with patch.object(client, "request", side_effect=[{}, {"result": result}]):
+                    with self.assertRaises(SHomeError) as caught:
+                        await client.login("fixture", "fixture", "0011223344556677")
+                self.assertEqual(caught.exception.retry_after, 600)
+
+    async def test_other_login_error_has_no_server_lock_duration(self):
+        client = SHome(None)
+        with patch.object(client, "request", side_effect=[{}, {"result": 3}]):
+            with self.assertRaises(SHomeError) as caught:
+                await client.login("fixture", "fixture", "0011223344556677")
+        self.assertEqual(caught.exception.retry_after, 0)
 
 
 class BoilerPowerTest(IsolatedAsyncioTestCase):

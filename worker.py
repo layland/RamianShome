@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import hmac
+import math
 import json
 import re
 import secrets
@@ -14,7 +15,7 @@ from js import AbortSignal, Headers, Object, Request as JSRequest, fetch as js_f
 from pyodide.ffi import to_js
 from workers import DurableObject, WorkerEntrypoint, Response
 
-from shome import Device, SHome, SHomeError
+from shome import Device, SHome, SHomeError, login_wait_message
 
 SESSION_LIFETIME = 90 * 24 * 60 * 60
 COOKIE = "shome_session"
@@ -26,11 +27,13 @@ FAMILY_ATTEMPTS = 8
 INVITE_LIFETIME = 24 * 60 * 60
 
 
-def response(data, status=200, cookies=()):
+def response(data, status=200, cookies=(), retry_after=0):
     headers = Headers.new()
     headers.set("Content-Type", "application/json; charset=utf-8")
     headers.set("Cache-Control", "no-store")
     headers.set("X-Content-Type-Options", "nosniff")
+    if retry_after > 0:
+        headers.set("Retry-After", str(retry_after))
     for cookie in cookies:
         headers.append("Set-Cookie", cookie)
     return Response(json.dumps(data, ensure_ascii=False), status=status, headers=headers)
@@ -320,19 +323,22 @@ class Session(DurableObject):
                 "devices": {key: asdict(device) for key, device in client.devices.items()}}
 
     async def login(self, request, client):
-        if float(await self.storage.get("retryAt") or 0) > time.time():
-            return response({"message": "잠시 뒤 다시 로그인해 주세요.", "code": "rate_limit"}, 429)
+        remaining = math.ceil(float(await self.storage.get("retryAt") or 0) - time.time())
+        if remaining > 0:
+            return response({"message": login_wait_message(remaining), "code": "rate_limit"},
+                            429, retry_after=remaining)
         values = await body(request)
         install = cookie(request, INSTALL)
         if not re.fullmatch(r"[0-9a-f]{16}", install):
             install = secrets.token_hex(8)
         try:
             await client.login(values["username"].strip(), values["password"], install)
-        except SHomeError:
-            until = time.time() + 20
+        except SHomeError as error:
+            until = time.time() + (error.retry_after or 20)
             await self.storage.put("retryAt", until)
-            await self.storage.setAlarm(int(until * 1000))
-            raise
+            await self.storage.setAlarm(math.ceil(until * 1000))
+            return response({"message": str(error), "code": error.code}, error.status,
+                            cookies=[set_cookie(INSTALL, install, 31536000)], retry_after=error.retry_after)
         token = secrets.token_hex(32)
         stub = self.env.SESSION.getByName("session:" + token)
         created = await stub.fetch("https://session.internal/internal/session", method="POST",
