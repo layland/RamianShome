@@ -48,3 +48,16 @@ python -m uvicorn app:app --host 127.0.0.1 --port 3000
 - MHPS 요청 형식 및 기기 매핑의 출처는 MIT 라이선스의 [ripe-avocado/shome_ha](https://github.com/ripe-avocado/shome_ha)입니다. [업스트림 라이선스](UPSTREAM-LICENSE)
 - 레거시 기기 모델과 요청 형식은 [LuterGS/shome_ha_integration](https://github.com/LuterGS/shome_ha_integration)을 참고했습니다.
 - 거실 사진 출처. [Unsplash](https://images.unsplash.com/photo-1600210492486-724fe5c67fb0)
+
+## Cloudflare Workers 웹앱
+
+`bash scripts/cloudflare.sh dev`로 기존 웹 화면과 Python Worker를 함께 실행합니다.
+`bash scripts/cloudflare.sh deploy --dry-run`으로 배포 구성을 확인할 수 있습니다.
+배포하려면 Cloudflare 계정 인증과 사용할 호스트 이름이 필요합니다. 설정은
+`workers.dev`와 공개 미리보기 URL을 비활성화합니다. 가족이 사용할 호스트에는
+Cloudflare Access로 가족 계정만 허용한 뒤 연결합니다.
+
+웹 버전은 로그인, 조명 전원과 난방 전원·온도 제어를 제공합니다. 비밀번호는
+로그인 요청에만 사용합니다. 로그인 토큰과 기기 목록은 Durable Object에 저장되고,
+30분간 사용하지 않거나 로그아웃하면 삭제됩니다. Android의 예약과 홈모드 변경은
+이 웹 버전으로 옮겨지지 않았습니다.

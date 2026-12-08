@@ -1,8 +1,10 @@
-"""Authenticated sHome cloud client, limited to lighting and heating.
+"""Authenticated sHome cloud client for lighting and heating.
 
 The MHPS request format is adapted from ripe-avocado/shome_ha under MIT.
 See UPSTREAM-LICENSE and README.md for attribution.
 """
+
+from __future__ import annotations
 
 import asyncio
 import hashlib
@@ -10,8 +12,10 @@ import math
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
-import aiohttp
+if TYPE_CHECKING:
+    import aiohttp
 
 CLOUD = "https://shome-api.samsung-ihp.com/"
 MHPS_TYPES = {
@@ -100,9 +104,10 @@ def signed(values: dict | None = None, *path_values: str) -> dict:
 
 
 class SHome:
-    def __init__(self, http: aiohttp.ClientSession, *, endpoint: str = CLOUD):
+    def __init__(self, http: aiohttp.ClientSession, *, endpoint: str = CLOUD, transport=None):
         self.http = http
         self.endpoint = endpoint
+        self.transport = transport
         self.token: str | None = None
         self.wallpad: str | None = None
         self.protocol = "mhps"
@@ -122,29 +127,39 @@ class SHome:
         elif version_check:
             headers["Authorization"] = "Bearer"
 
-        try:
-            async with self.http.request(
-                method, self.endpoint + path, params=params, headers=headers,
-                cookies=self.cookies, allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=5 if version_check else 12),
-            ) as reply:
-                for name in ("JSESSIONID", "WMONID"):
-                    if name in reply.cookies:
-                        self.cookies[name] = reply.cookies[name].value
-                if reply.status == 401:
-                    if self.token:
-                        raise SHomeError("sHome 연결이 만료되었거나 조회 권한이 없어요.", "cloud_auth", 401)
-                    raise SHomeError("sHome에서 로그인을 거부했어요. 공식 앱의 계정을 확인해 주세요.", "login", 401)
-                if reply.status == 429:
-                    raise SHomeError("sHome 요청이 제한되었어요. 잠시 뒤 다시 시도해 주세요.", "rate_limit", 429)
-                if not 200 <= reply.status < 300:
-                    raise SHomeError(f"sHome 서버가 요청에 응답하지 못했어요. HTTP {reply.status}")
-                data = await reply.json(content_type=None)
-        except (TimeoutError, aiohttp.ClientError, ValueError):
-            raise SHomeError("sHome 서버와 통신할 수 없어요. 잠시 뒤 다시 시도해 주세요.") from None
+        if self.transport is not None:
+            status, cookies, data = await self.transport(method, self.endpoint + path, params, headers,
+                                                          self.cookies, 5 if version_check else 12)
+            self.cookies.update(cookies)
+            self.check_status(status)
+        else:
+            import aiohttp
+            try:
+                async with self.http.request(
+                    method, self.endpoint + path, params=params, headers=headers,
+                    cookies=self.cookies, allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=5 if version_check else 12),
+                ) as reply:
+                    for name in ("JSESSIONID", "WMONID"):
+                        if name in reply.cookies:
+                            self.cookies[name] = reply.cookies[name].value
+                    self.check_status(reply.status)
+                    data = await reply.json(content_type=None)
+            except (TimeoutError, aiohttp.ClientError, ValueError):
+                raise SHomeError("sHome 서버와 통신할 수 없어요. 잠시 뒤 다시 시도해 주세요.") from None
         if not isinstance(data, dict):
             raise SHomeError("sHome 응답 형식을 읽을 수 없어요.")
         return data
+
+    def check_status(self, status: int) -> None:
+        if status == 401:
+            if self.token:
+                raise SHomeError("sHome 연결이 만료되었거나 조회 권한이 없어요.", "cloud_auth", 401)
+            raise SHomeError("sHome에서 로그인을 거부했어요. 공식 앱의 계정을 확인해 주세요.", "login", 401)
+        if status == 429:
+            raise SHomeError("sHome 요청이 제한되었어요. 잠시 뒤 다시 시도해 주세요.", "rate_limit", 429)
+        if not 200 <= status < 300:
+            raise SHomeError(f"sHome 서버가 요청에 응답하지 못했어요. HTTP {status}")
 
     async def login(self, username: str, password: str, device_id: str) -> None:
         # The older device API uses the session cookies from the version check.
