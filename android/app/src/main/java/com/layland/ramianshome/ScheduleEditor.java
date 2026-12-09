@@ -16,7 +16,6 @@ import android.widget.TextView;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 import static com.layland.ramianshome.MainActivity.CARD;
 import static com.layland.ramianshome.MainActivity.INK;
@@ -92,7 +91,7 @@ final class ScheduleEditor {
         timeButton = activity.button("", false, view -> new TimePickerDialog(activity, (picker, hour, minute) -> {
             time = LocalTime.of(hour, minute);
             updateTime();
-        }, time.getHour(), time.getMinute(), true).show());
+        }, time.getHour(), time.getMinute(), false).show());
         timeButton.setTextSize(36);
         timeButton.setFontFeatureSettings("tnum");
         timeButton.setMinHeight(activity.dp(68));
@@ -195,7 +194,7 @@ final class ScheduleEditor {
     }
 
     private void updateTime() {
-        String value = String.format(Locale.ROOT, "%02d:%02d", time.getHour(), time.getMinute());
+        String value = DeviceSchedule.timeLabel(time);
         timeButton.setText(value);
         timeButton.setContentDescription("실행 시간 " + value + ", 변경");
     }

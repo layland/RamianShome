@@ -44,9 +44,7 @@ import org.json.JSONObject;
 
 import java.security.SecureRandom;
 import java.text.NumberFormat;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -88,7 +86,6 @@ public final class MainActivity extends Activity {
     private static final int ENERGY = 2;
     private static final int EXPENSES = 3;
     private static final int SCHEDULES = 4;
-    private static final DateTimeFormatter SCHEDULE_DATE = DateTimeFormatter.ofPattern("M월 d일 HH:mm");
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final List<SHome.Device> devices = new ArrayList<>();
     private final JSONObject[] data = new JSONObject[4];
@@ -680,7 +677,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        String time = String.format(Locale.ROOT, "%02d:%02d", schedule.hour, schedule.minute);
+        String time = DeviceSchedule.timeLabel(LocalTime.of(schedule.hour, schedule.minute));
         TextView clock = text(time, 30, INK, true);
         clock.setFontFeatureSettings("tnum");
         top.addView(clock, new LinearLayout.LayoutParams(0, WRAP, 1));
@@ -705,10 +702,10 @@ public final class MainActivity extends Activity {
 
         add(panel, text(schedule.device.name + " · " + schedule.actionLabel(), 17, INK, true), 2);
         String details = ScheduleEditor.frequency(schedule.days);
-        if (schedule.enabled()) details += "  ·  다음 " + scheduleDate(schedule.nextAt);
+        if (schedule.enabled()) details += "  ·  다음 " + DeviceSchedule.dateLabel(schedule.nextAt);
         add(panel, text(details, 14, MUTED, false), 4);
         if (schedule.lastAt != 0 && !schedule.result.isEmpty()) {
-            add(panel, text(scheduleDate(schedule.lastAt) + "  " + schedule.result, 13, MUTED, false), 4);
+            add(panel, text(DeviceSchedule.dateLabel(schedule.lastAt) + "  " + schedule.result, 13, MUTED, false), 4);
         }
 
         LinearLayout controls = new LinearLayout(this);
@@ -725,10 +722,6 @@ public final class MainActivity extends Activity {
                             deleteSchedule(schedule);
                         }).show()));
         add(panel, controls, 8);
-    }
-
-    private static String scheduleDate(long timestamp) {
-        return Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).format(SCHEDULE_DATE);
     }
 
     private static boolean activeSchedule(DeviceSchedule schedule) {
@@ -814,7 +807,7 @@ public final class MainActivity extends Activity {
             if (previous != null) ScheduleAlarm.cancelJob(this, id);
             ScheduleAlarm.plan(this);
             renderPreservingScroll();
-            String next = schedule.enabled() ? " 다음 실행은 " + scheduleDate(schedule.nextAt) + "이에요." : "";
+            String next = schedule.enabled() ? " 다음 실행은 " + DeviceSchedule.dateLabel(schedule.nextAt) + "이에요." : "";
             message("예약을 저장했어요." + next, false);
             enableScheduleNotifications(true);
         });

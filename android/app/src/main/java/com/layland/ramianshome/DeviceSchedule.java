@@ -7,8 +7,12 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 
 final class DeviceSchedule {
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("a h:mm", Locale.KOREA);
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("M월 d일 a h:mm", Locale.KOREA);
     final int id;
     final String owner;
     final SHome.Device device;
@@ -30,6 +34,14 @@ final class DeviceSchedule {
     }
 
     boolean enabled() { return nextAt > 0; }
+
+    static String timeLabel(LocalTime time) {
+        return time.format(CLOCK);
+    }
+
+    static String dateLabel(long timestamp) {
+        return Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).format(DATE);
+    }
 
     long nextAfter(long millis) {
         ZoneId zone = ZoneId.systemDefault();
