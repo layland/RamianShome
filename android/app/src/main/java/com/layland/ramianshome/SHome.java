@@ -588,8 +588,27 @@ final class SHome {
         }
     }
 
+    static final class CommandResult {
+        final Device observed;
+        final boolean confirmed;
+        final Failure readFailure;
+
+        CommandResult(Device observed, boolean confirmed, Failure readFailure) {
+            this.observed = observed;
+            this.confirmed = confirmed;
+            this.readFailure = readFailure;
+        }
+    }
+
     Device command(Device device, Boolean on, Double temperature) throws Exception {
+        CommandResult result = commandWithState(device, on, temperature);
+        if (result.readFailure != null) throw result.readFailure;
+        return result.confirmed ? result.observed : null;
+    }
+
+    CommandResult commandWithState(Device device, Boolean on, Double temperature) throws Exception {
         sendCommand(device, on, temperature);
+        Device lastKnown = null;
         for (int wait : new int[]{1200, 2400}) {
             Thread.sleep(wait);
             try {
@@ -606,15 +625,23 @@ final class SHome {
                         }
                     }
                 }
-                if (actual != null && (temperature == null ? on.equals(actual.on)
-                        : actual.target != null && actual.target.doubleValue() == temperature.doubleValue())) {
-                    return actual;
+                if (actual == null || (temperature == null ? actual.on == null : actual.target == null)) continue;
+                lastKnown = actual;
+                if (temperature == null ? on.equals(actual.on) : temperature.equals(actual.target)) {
+                    return new CommandResult(lastKnown, true, null);
                 }
+            } catch (InterruptedException stopped) {
+                throw stopped;
             } catch (Exception failed) {
-                stopOnLimit(failed);
+                if (failed instanceof Failure) {
+                    Failure failure = (Failure) failed;
+                    if (failure.status == 401 || failure.status == 429) {
+                        return new CommandResult(lastKnown, false, failure);
+                    }
+                }
             }
         }
-        return null;
+        return new CommandResult(lastKnown, false, null);
     }
 
     JSONObject homeMode() throws Exception {

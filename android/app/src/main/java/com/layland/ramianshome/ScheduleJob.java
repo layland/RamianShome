@@ -5,7 +5,9 @@ import android.app.job.JobService;
 import android.content.Context;
 import android.net.ConnectivityManager;
 
+import java.text.NumberFormat;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -66,10 +68,29 @@ public final class ScheduleJob extends JobService {
         if (!ScheduleAccount.stillConnected(context, account)) return "sHome 연결이 해제됐어요";
         if (!ScheduleStore.inProgress(context, schedule.id, schedule.lastAt)) return "예약을 중지했어요";
         boolean temperature = schedule.action.equals("temperature");
-        SHome.Device result = client.command(schedule.device,
+        SHome.CommandResult result = client.commandWithState(schedule.device,
                 temperature ? null : schedule.action.equals("on"),
                 temperature ? (double) schedule.temperature : null);
-        return result == null ? "명령 반영을 확인하지 못했어요" : ScheduleStore.CONFIRMED;
+        return resultMessage(schedule, result);
+    }
+
+    static String resultMessage(DeviceSchedule schedule, SHome.CommandResult result) {
+        if (schedule.action.equals("temperature")) {
+            if (result.observed == null) return "온도 변경을 요청했지만, 바뀌었는지 알 수 없어요.";
+            NumberFormat degrees = NumberFormat.getNumberInstance(Locale.KOREA);
+            degrees.setMaximumFractionDigits(2);
+            String value = degrees.format(result.observed.target) + "°C";
+            return result.confirmed ? "희망 온도가 " + value + "로 바뀌었어요."
+                    : "온도 변경을 요청했지만, 마지막으로 확인한 희망 온도는 " + value + "였어요.";
+        }
+        boolean on = schedule.action.equals("on");
+        if (result.observed == null) {
+            return on ? "켜기 요청을 보냈지만, 켜졌는지 알 수 없어요."
+                    : "끄기 요청을 보냈지만, 꺼졌는지 알 수 없어요.";
+        }
+        if (result.confirmed) return on ? "켜졌어요." : "꺼졌어요.";
+        return on ? "켜기 요청을 보냈지만, 마지막으로 확인했을 때는 꺼져 있었어요."
+                : "끄기 요청을 보냈지만, 마지막으로 확인했을 때는 켜져 있었어요.";
     }
 
     @Override public boolean onStopJob(JobParameters params) {
