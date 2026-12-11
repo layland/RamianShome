@@ -22,6 +22,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -42,6 +43,7 @@ final class SHome {
     private String wallpad;
     private String home;
     private boolean mhps;
+    private Map<String, String> deviceInventory;
 
     static class Failure extends Exception {
         final int status;
@@ -328,6 +330,7 @@ final class SHome {
     JSONObject session() throws Exception {
         JSONObject result = new JSONObject()
                 .put("token", token).put("wallpad", wallpad).put("home", home).put("mhps", mhps);
+        if (deviceInventory != null) result.put("deviceInventory", new JSONObject(deviceInventory));
         JSONArray stored = new JSONArray();
         for (HttpCookie cookie : cookies.getCookieStore().getCookies()) {
             stored.put(new JSONObject().put("name", cookie.getName()).put("value", cookie.getValue())
@@ -343,6 +346,14 @@ final class SHome {
         client.wallpad = id(field(saved, "wallpad"));
         client.home = id(field(saved, "home"));
         client.mhps = saved.optBoolean("mhps");
+        JSONObject inventory = saved.optJSONObject("deviceInventory");
+        if (inventory != null) {
+            client.deviceInventory = new LinkedHashMap<>();
+            for (Iterator<String> keys = inventory.keys(); keys.hasNext();) {
+                String key = keys.next();
+                client.deviceInventory.put(key, field(inventory, key));
+            }
+        }
         for (JSONObject entry : rows(saved, "cookies")) {
             HttpCookie cookie = new HttpCookie(entry.getString("name"), entry.getString("value"));
             cookie.setVersion(0);
@@ -356,6 +367,7 @@ final class SHome {
 
     void login(String user, String password, String installationId) throws Exception {
         token = null;
+        deviceInventory = null;
         cookies.getCookieStore().removeAll();
         try {
             request("GET", "v18/users/checkAppVersion",
@@ -394,17 +406,25 @@ final class SHome {
     }
 
     DeviceList devices() throws Exception {
-        return mhps ? mhpsDevices() : legacyDevices();
+        return devices(false);
     }
 
-    private DeviceList mhpsDevices() throws Exception {
-        Map<String, JSONObject> inventory = new LinkedHashMap<>();
-        for (JSONObject item : rows(getMhps(DEVICE + "all_list"), "deviceList")) {
-            inventory.put(field(item, "id"), item);
+    DeviceList devices(boolean refreshInventory) throws Exception {
+        return mhps ? mhpsDevices(refreshInventory) : legacyDevices(refreshInventory);
+    }
+
+    private DeviceList mhpsDevices(boolean refreshInventory) throws Exception {
+        if (refreshInventory || deviceInventory == null) {
+            Map<String, String> inventory = new LinkedHashMap<>();
+            for (JSONObject item : rows(getMhps(DEVICE + "all_list"), "deviceList")) {
+                String name = field(item, "name");
+                inventory.put(field(item, "id"), name.isEmpty() ? field(item, "location") : name);
+            }
+            deviceInventory = inventory;
         }
         List<String[]> relevant = new ArrayList<>();
         for (String[] type : MHPS_TYPES) {
-            if (inventory.keySet().stream().anyMatch(key -> key.startsWith(type[1]))) {
+            if (deviceInventory.keySet().stream().anyMatch(key -> key.startsWith(type[1]))) {
                 relevant.add(type);
             }
         }
@@ -417,9 +437,7 @@ final class SHome {
                 for (JSONObject item : rows(getMhps(DEVICE + type[0] + "/all_state"), "deviceList")) {
                     String address = id(field(item, "address"));
                     if (address.isEmpty()) continue;
-                    JSONObject info = inventory.getOrDefault(type[1] + address, new JSONObject());
-                    String name = field(info, "name");
-                    if (name.isEmpty()) name = field(info, "location");
+                    String name = deviceInventory.getOrDefault(type[1] + address, "");
                     result.add(mhpsDevice(type[0], address, name, item));
                 }
                 scanned++;
@@ -432,7 +450,17 @@ final class SHome {
         return new DeviceList(result, last != null);
     }
 
-    private DeviceList legacyDevices() throws Exception {
+    private static final class LegacyInventory {
+        final Map<String, String> parents;
+        final boolean partial;
+
+        LegacyInventory(Map<String, String> parents, boolean partial) {
+            this.parents = parents;
+            this.partial = partial;
+        }
+    }
+
+    private LegacyInventory readLegacyInventory() throws Exception {
         if (wallpad.isEmpty()) throw new Failure("월패드 정보를 받지 못했어요.", 502);
         Map<String, String> parents = new LinkedHashMap<>();
         boolean partial = false;
@@ -465,10 +493,17 @@ final class SHome {
                 break;
             }
         }
+        return new LegacyInventory(parents, partial);
+    }
+
+    private DeviceList legacyDevices(boolean refreshInventory) throws Exception {
+        LegacyInventory inventory = refreshInventory || deviceInventory == null
+                ? readLegacyInventory() : new LegacyInventory(deviceInventory, false);
+        if (!inventory.partial) deviceInventory = inventory.parents;
         List<Device> result = new ArrayList<>();
         Exception last = null;
         int scanned = 0;
-        for (Map.Entry<String, String> entry : parents.entrySet()) {
+        for (Map.Entry<String, String> entry : inventory.parents.entrySet()) {
             try {
                 for (JSONObject item : legacyState(entry.getValue(), entry.getKey())) {
                     String address = id(field(item, "deviceId"));
@@ -483,7 +518,7 @@ final class SHome {
             }
         }
         if (scanned == 0 && last != null) throw last;
-        return new DeviceList(result, partial || last != null);
+        return new DeviceList(result, inventory.partial || last != null);
     }
 
     private List<JSONObject> legacyState(String type, String parent) throws Exception {

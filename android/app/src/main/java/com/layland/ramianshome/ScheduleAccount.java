@@ -117,7 +117,7 @@ final class ScheduleAccount {
         save(context, connection.owner, connection.generation, connection.data);
     }
 
-    static synchronized void rememberCookies(Context context, String owner, SHome client) throws Exception {
+    static synchronized void rememberSession(Context context, String owner, SHome client) throws Exception {
         Connection saved = read(context, owner);
         if (saved == null) return;
         JSONObject previous = saved.data.getJSONObject("session");

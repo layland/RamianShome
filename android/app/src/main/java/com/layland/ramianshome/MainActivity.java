@@ -332,7 +332,7 @@ public final class MainActivity extends Activity {
                 heading.addView(homeModeChip, WRAP, WRAP);
                 updateHomeModeChip();
             }
-            heading.addView(toolbarButton("새로고침", ControlIcon.REFRESH, () -> refresh()));
+            heading.addView(toolbarButton("새로고침", ControlIcon.REFRESH, () -> refresh(null, true)));
             heading.addView(toolbarButton("더보기", ControlIcon.MORE, this::showSettings));
         }
         root.addView(heading, MATCH, WRAP);
@@ -612,7 +612,7 @@ public final class MainActivity extends Activity {
     }
 
     private void refresh() {
-        refresh(null);
+        refresh(null, false);
     }
 
     private void runPendingShortcut() {
@@ -625,10 +625,10 @@ public final class MainActivity extends Activity {
         }
         page = HOME;
         render();
-        refresh(shortcut);
+        refresh(shortcut, false);
     }
 
-    private void refresh(String shortcut) {
+    private void refresh(String shortcut, boolean refreshInventory) {
         if (busy || client == null) return;
         if (page == SCHEDULES) {
             render();
@@ -638,7 +638,8 @@ public final class MainActivity extends Activity {
         final SHome connection = client;
         if (selected == HOME) {
             final String accountOwner = owner;
-            run("조명과 난방 상태를 확인하고 있어요.", () -> readDevices(connection, accountOwner), refreshed -> {
+            run("조명과 난방 상태를 확인하고 있어요.",
+                    () -> readDevices(connection, accountOwner, refreshInventory), refreshed -> {
                 client = refreshed.client;
                 SHome.DeviceList result = refreshed.result;
                 updateDevices(result.devices, result.partial);
@@ -708,24 +709,24 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private DeviceRefresh readDevices(SHome connection, String accountOwner) throws Exception {
+    private DeviceRefresh readDevices(SHome connection, String accountOwner, boolean refreshInventory) throws Exception {
         DeviceRefresh refreshed;
         try {
-            refreshed = new DeviceRefresh(connection, connection.devices());
+            refreshed = new DeviceRefresh(connection, connection.devices(refreshInventory));
         } catch (SHome.Failure rejected) {
             if (rejected.status != 401) throw rejected;
             ScheduleAccount.Connection saved = ScheduleAccount.read(this, accountOwner);
             if (saved == null) throw new ScheduleAccount.SignInRequired();
             SHome renewed = saved.reconnect(this, connection);
             try {
-                refreshed = new DeviceRefresh(renewed, renewed.devices());
+                refreshed = new DeviceRefresh(renewed, renewed.devices(refreshInventory));
             } catch (SHome.Failure expired) {
                 if (expired.status == 401) throw new ScheduleAccount.SignInRequired();
                 throw expired;
             }
         }
         try {
-            ScheduleAccount.rememberCookies(this, accountOwner, refreshed.client);
+            ScheduleAccount.rememberSession(this, accountOwner, refreshed.client);
         } catch (Exception storageError) {
             // A valid live response can still be used if local storage is unavailable.
         }
@@ -904,7 +905,11 @@ public final class MainActivity extends Activity {
 
     private void editSchedule(DeviceSchedule previous) {
         if (devices.isEmpty()) {
-            run("예약할 수 있는 기기를 찾고 있어요.", client::devices, result -> {
+            SHome connection = client;
+            String accountOwner = owner;
+            run("예약할 수 있는 기기를 찾고 있어요.", () -> readDevices(connection, accountOwner, false), refreshed -> {
+                client = refreshed.client;
+                SHome.DeviceList result = refreshed.result;
                 updateDevices(result.devices, result.partial);
                 if (devices.isEmpty()) message("예약할 조명이나 난방 기기가 없어요.", true);
                 else editSchedule(previous);
@@ -1078,7 +1083,7 @@ public final class MainActivity extends Activity {
         String accountOwner = owner;
         String group = heating ? "난방" : "조명";
         run(group + "을 끄고 상태를 확인하고 있어요.", () -> {
-            DeviceRefresh refreshed = current == null ? readDevices(connection, accountOwner)
+            DeviceRefresh refreshed = current == null ? readDevices(connection, accountOwner, false)
                     : new DeviceRefresh(connection, current);
             return new BulkRefresh(refreshed.client, refreshed.client.turnOff(refreshed.result, heating));
         }, refreshed -> {
