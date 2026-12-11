@@ -100,6 +100,7 @@ public final class MainActivity extends Activity {
     private int infoPage = ENERGY;
     private boolean busy;
     private boolean devicesLoaded;
+    private String pendingShortcut;
 
     private interface Job<T> { T run() throws Exception; }
     private interface Done<T> { void accept(T result); }
@@ -136,6 +137,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        pendingShortcut = DeviceShortcuts.take(getIntent());
         if (ScheduleNotifications.OPEN_SCHEDULES.equals(getIntent().getAction())) page = SCHEDULES;
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
@@ -156,16 +158,23 @@ public final class MainActivity extends Activity {
                 owner = savedOwner;
                 ScheduleAlarm.plan(this);
                 render();
-                refresh();
+                if (pendingShortcut == null) refresh();
                 if (ScheduleStore.list(this, owner).stream().anyMatch(MainActivity::activeSchedule)) {
                     enableScheduleNotifications(true);
                 }
             });
         }
+        runPendingShortcut();
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        String shortcut = DeviceShortcuts.take(intent);
+        if (shortcut != null) {
+            pendingShortcut = shortcut;
+            runPendingShortcut();
+            return;
+        }
         if (!ScheduleNotifications.OPEN_SCHEDULES.equals(intent.getAction())) return;
         page = SCHEDULES;
         if (client != null && !busy) render();
@@ -528,11 +537,29 @@ public final class MainActivity extends Activity {
         owner = "";
         devices.clear();
         devicesLoaded = false;
+        DeviceShortcuts.publish(this, "", devices);
         for (int i = 0; i < data.length; i++) data[i] = null;
         render();
     }
 
     private void refresh() {
+        refresh(null);
+    }
+
+    private void runPendingShortcut() {
+        if (busy || pendingShortcut == null) return;
+        String shortcut = pendingShortcut;
+        pendingShortcut = null;
+        if (client == null) {
+            message("sHome에 로그인한 뒤 바로가기를 다시 실행해 주세요.", true);
+            return;
+        }
+        page = HOME;
+        render();
+        refresh(shortcut);
+    }
+
+    private void refresh(String shortcut) {
         if (busy || client == null) return;
         if (page == SCHEDULES) {
             render();
@@ -545,10 +572,13 @@ public final class MainActivity extends Activity {
             run("조명과 난방 상태를 확인하고 있어요.", () -> readDevices(connection, accountOwner), refreshed -> {
                 client = refreshed.client;
                 SHome.DeviceList result = refreshed.result;
-                devicesLoaded = true;
-                devices.clear();
-                devices.addAll(result.devices);
+                updateDevices(result.devices, result.partial);
                 render();
+                if (shortcut != null) {
+                    runShortcut(shortcut, result);
+                    refreshHomeMode(refreshed.client);
+                    return;
+                }
                 if (result.partial) message("일부 기기의 상태를 확인하지 못했어요. 새로고침을 눌러 주세요.", true);
                 else if (!accountOwner.equals(ScheduleAccount.storedOwner(this))) {
                     message("이 기기에 로그인 상태를 저장하지 못했어요.", true);
@@ -565,6 +595,32 @@ public final class MainActivity extends Activity {
             data[selected] = value;
             render();
         });
+    }
+
+    private void updateDevices(List<SHome.Device> updated, boolean partial) {
+        devicesLoaded = true;
+        devices.clear();
+        devices.addAll(updated);
+        if (!partial) DeviceShortcuts.publish(this, owner, devices);
+    }
+
+    private void runShortcut(String shortcut, SHome.DeviceList current) {
+        DeviceShortcuts.Action action = DeviceShortcuts.actions(owner, devices).get(shortcut);
+        if (action == null) {
+            message(current.partial ? "기기 상태를 불러오지 못했어요. 바로가기를 다시 실행해 주세요."
+                    : "이 바로가기의 기기를 찾을 수 없어요. 루틴에서 동작을 다시 선택해 주세요.", true);
+            return;
+        }
+        if (action.deviceIndex < 0) {
+            turnOffAll(action.heating, current);
+            return;
+        }
+        SHome.Device device = devices.get(action.deviceIndex);
+        if (Boolean.valueOf(action.on).equals(device.on)) {
+            message(action.label + " · 이미 " + (action.on ? "켜져 있어요." : "꺼져 있어요."), false);
+            return;
+        }
+        control(action.deviceIndex, device, action.on, null);
     }
 
     private void refreshHomeMode(SHome connection) {
@@ -780,9 +836,7 @@ public final class MainActivity extends Activity {
     private void editSchedule(DeviceSchedule previous) {
         if (devices.isEmpty()) {
             run("예약할 수 있는 기기를 찾고 있어요.", client::devices, result -> {
-                devicesLoaded = true;
-                devices.clear();
-                devices.addAll(result.devices);
+                updateDevices(result.devices, result.partial);
                 if (devices.isEmpty()) message("예약할 조명이나 난방 기기가 없어요.", true);
                 else editSchedule(previous);
             });
@@ -842,6 +896,7 @@ public final class MainActivity extends Activity {
                     busy = false;
                     status.setVisibility(View.GONE);
                     done.accept(result);
+                    runPendingShortcut();
                 });
             } catch (Exception error) {
                 if (loggingIn && error instanceof SHome.Failure) {
@@ -865,6 +920,7 @@ public final class MainActivity extends Activity {
                     } else {
                         message("sHome에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.", true);
                     }
+                    runPendingShortcut();
                 });
             }
         });
@@ -945,18 +1001,21 @@ public final class MainActivity extends Activity {
     }
 
     private void turnOffAll(boolean heating) {
+        turnOffAll(heating, null);
+    }
+
+    private void turnOffAll(boolean heating, SHome.DeviceList current) {
         SHome connection = client;
         String accountOwner = owner;
         String group = heating ? "난방" : "조명";
         run(group + "을 끄고 상태를 확인하고 있어요.", () -> {
-            DeviceRefresh refreshed = readDevices(connection, accountOwner);
+            DeviceRefresh refreshed = current == null ? readDevices(connection, accountOwner)
+                    : new DeviceRefresh(connection, current);
             return new BulkRefresh(refreshed.client, refreshed.client.turnOff(refreshed.result, heating));
         }, refreshed -> {
             client = refreshed.client;
-            devicesLoaded = true;
             SHome.BulkOff result = refreshed.result;
-            devices.clear();
-            devices.addAll(result.devices);
+            updateDevices(result.devices, result.partial);
             renderPreservingScroll();
             if (result.blocked != null || result.partial || result.off != result.total) {
                 String summary = result.off == 0
@@ -1297,9 +1356,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             if (result.devices != null && !result.devices.partial) {
-                devices.clear();
-                devices.addAll(result.devices.devices);
-                devicesLoaded = true;
+                updateDevices(result.devices.devices, false);
                 renderPreservingScroll();
             }
             String note = result.devices == null || result.devices.partial
