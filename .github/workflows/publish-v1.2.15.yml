@@ -1,0 +1,18 @@
+name: Publish Android v1.2.15
+on:
+  push:
+    branches: [release/v1.2.15]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+      - name: Publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.2.15 release/RamianShome-1.2.15.apk --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD^)" --title "RamianShome v1.2.15" --notes-file release/notes.md --prerelease
