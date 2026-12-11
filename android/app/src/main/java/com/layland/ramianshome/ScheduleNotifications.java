@@ -36,7 +36,7 @@ final class ScheduleNotifications {
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent target = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE);
         boolean confirmed = ScheduleStore.CONFIRMED.equals(schedule.result);
-        String title = schedule.device.name + " · " + schedule.actionLabel();
+        String title = DeviceNames.get(context, schedule.owner, schedule.device) + " · " + schedule.actionLabel();
         String result = confirmed ? "예약한 동작이 실행됐어요." : schedule.result;
         String details = DeviceSchedule.dateLabel(schedule.lastAt) + " · " + result;
         Notification notification = new Notification.Builder(context, CHANNEL)

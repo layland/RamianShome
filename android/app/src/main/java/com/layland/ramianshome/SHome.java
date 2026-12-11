@@ -93,6 +93,8 @@ final class SHome {
         }
 
         int minimum() { return type.equals("boiler/br") ? 10 : 5; }
+
+        String key() { return type + "|" + parent + "|" + address; }
     }
 
     static final class DeviceList {
@@ -122,7 +124,7 @@ final class SHome {
     private static Map<String, Device> indexedDevices(List<Device> devices) {
         Map<String, Device> indexed = new LinkedHashMap<>();
         for (Device device : devices) {
-            indexed.put(device.type + "|" + device.parent + "|" + device.address, device);
+            indexed.put(device.key(), device);
         }
         return indexed;
     }

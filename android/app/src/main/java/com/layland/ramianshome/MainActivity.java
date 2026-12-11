@@ -333,22 +333,91 @@ public final class MainActivity extends Activity {
                 updateHomeModeChip();
             }
             heading.addView(toolbarButton("새로고침", ControlIcon.REFRESH, () -> refresh()));
-            heading.addView(toolbarButton("연결 설정", ControlIcon.MORE, () ->
-                    new AlertDialog.Builder(this)
-                            .setItems(new String[]{"다시 로그인", "연결 해제"}, (dialog, which) -> {
-                                if (which == 0) openLogin();
-                                else new AlertDialog.Builder(this).setTitle("sHome 연결을 해제할까요?")
-                                            .setNegativeButton("취소", null)
-                                            .setPositiveButton("연결 해제", (confirm, choice) -> logout())
-                                            .show();
-                            })
-                            .show()));
+            heading.addView(toolbarButton("더보기", ControlIcon.MORE, this::showSettings));
         }
         root.addView(heading, MATCH, WRAP);
     }
 
     private View toolbarButton(String label, int icon, Runnable action) {
         return iconButton(label, icon, INK, Color.TRANSPARENT, action);
+    }
+
+    private void showSettings() {
+        List<String> labels = new ArrayList<>();
+        List<Runnable> options = new ArrayList<>();
+        if (page == HOME && !devices.isEmpty()) {
+            labels.add("기기 이름 변경");
+            options.add(this::chooseDeviceName);
+        }
+        labels.add("다시 로그인");
+        options.add(this::openLogin);
+        labels.add("연결 해제");
+        options.add(() -> new AlertDialog.Builder(this).setTitle("sHome 연결을 해제할까요?")
+                .setNegativeButton("취소", null)
+                .setPositiveButton("연결 해제", (confirm, choice) -> logout())
+                .show());
+        new AlertDialog.Builder(this).setItems(labels.toArray(new String[0]),
+                (dialog, which) -> options.get(which).run()).show();
+    }
+
+    String deviceName(SHome.Device device) {
+        return DeviceNames.get(this, owner, device);
+    }
+
+    private TextView editableDeviceName(SHome.Device device) {
+        String label = deviceName(device);
+        TextView name = text(label, 17, INK, true);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setContentDescription(label + ", 이름 변경");
+        name.setOnClickListener(view -> {
+            if (!busy) editDeviceName(device);
+        });
+        return name;
+    }
+
+    private void chooseDeviceName() {
+        List<SHome.Device> choices = new ArrayList<>(devices);
+        String[] labels = choices.stream().map(device ->
+                deviceName(device) + (device.heating ? " · 난방" : " · 조명")).toArray(String[]::new);
+        new AlertDialog.Builder(this).setTitle("기기 이름 변경")
+                .setItems(labels, (dialog, which) -> editDeviceName(choices.get(which))).show();
+    }
+
+    private void editDeviceName(SHome.Device device) {
+        String account = owner;
+        String current = deviceName(device);
+        EditText field = input("기기 이름", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        field.setText(current);
+        field.selectAll();
+        LinearLayout panel = column(20);
+        add(panel, field, 0);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle("기기 이름 변경").setView(panel)
+                .setNegativeButton("취소", null)
+                .setPositiveButton("저장", null);
+        if (!current.equals(device.name)) {
+            builder.setNeutralButton("기본 이름", (dialog, which) -> saveDeviceName(account, device, ""));
+        }
+        AlertDialog dialog = builder.create();
+        field.requestFocus();
+        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String name = field.getText().toString().trim();
+            if (name.isEmpty()) {
+                field.setError("이름을 입력해 주세요.");
+                return;
+            }
+            dialog.dismiss();
+            saveDeviceName(account, device, name);
+        });
+    }
+
+    private void saveDeviceName(String account, SHome.Device device, String name) {
+        if (client == null || !account.equals(owner)) return;
+        DeviceNames.set(this, owner, device, name);
+        DeviceShortcuts.updateName(this, owner, device);
+        renderPreservingScroll();
     }
 
     private ImageButton iconButton(String label, int icon, int foreground, int fill, Runnable action) {
@@ -605,7 +674,7 @@ public final class MainActivity extends Activity {
     }
 
     private void runShortcut(String shortcut, SHome.DeviceList current) {
-        DeviceShortcuts.Action action = DeviceShortcuts.actions(owner, devices).get(shortcut);
+        DeviceShortcuts.Action action = DeviceShortcuts.actions(owner, devices, this::deviceName).get(shortcut);
         if (action == null) {
             message(current.partial ? "기기 상태를 불러오지 못했어요. 바로가기를 다시 실행해 주세요."
                     : "이 바로가기의 기기를 찾을 수 없어요. 루틴에서 동작을 다시 선택해 주세요.", true);
@@ -743,7 +812,7 @@ public final class MainActivity extends Activity {
         enabled.setTextSize(13);
         enabled.setSwitchPadding(dp(8));
         enabled.setMinimumHeight(dp(TOUCH_SIZE));
-        enabled.setContentDescription(schedule.device.name + " " + time + " 예약");
+        enabled.setContentDescription(deviceName(schedule.device) + " " + time + " 예약");
         enabled.setChecked(active);
         enabled.setThumbTintList(new ColorStateList(new int[][]{
                 {android.R.attr.state_checked}, {}}, new int[]{primaryColor(), MUTED}));
@@ -756,7 +825,7 @@ public final class MainActivity extends Activity {
         top.addView(enabled, WRAP, WRAP);
         add(panel, top, 0);
 
-        add(panel, text(schedule.device.name + " · " + schedule.actionLabel(), 17, INK, true), 2);
+        add(panel, text(deviceName(schedule.device) + " · " + schedule.actionLabel(), 17, INK, true), 2);
         String details = ScheduleEditor.frequency(schedule.days);
         if (schedule.enabled()) details += "  ·  다음 " + DeviceSchedule.dateLabel(schedule.nextAt);
         add(panel, text(details, 14, MUTED, false), 4);
@@ -770,9 +839,9 @@ public final class MainActivity extends Activity {
             if (deviceSheet != null) deviceSheet.dismiss();
             edit.run();
         }), WRAP, WRAP);
-        buttonWithGap(controls, iconButton(schedule.device.name + " " + time + " 예약 더보기",
+        buttonWithGap(controls, iconButton(deviceName(schedule.device) + " " + time + " 예약 더보기",
                 ControlIcon.MORE, MUTED, Color.TRANSPARENT, () ->
-                new AlertDialog.Builder(this).setTitle(schedule.device.name + " " + time)
+                new AlertDialog.Builder(this).setTitle(deviceName(schedule.device) + " " + time)
                         .setItems(new String[]{"예약 삭제"}, (menu, which) -> {
                             if (deviceSheet != null) deviceSheet.dismiss();
                             deleteSchedule(schedule);
@@ -821,7 +890,7 @@ public final class MainActivity extends Activity {
         LinearLayout items = column(16);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(items);
-        AlertDialog sheet = new AlertDialog.Builder(this).setTitle(device.name + " 예약")
+        AlertDialog sheet = new AlertDialog.Builder(this).setTitle(deviceName(device) + " 예약")
                 .setView(scroll).setNegativeButton("닫기", null).create();
         add(items, button("+  예약 추가", true, view -> {
             sheet.dismiss();
@@ -1055,9 +1124,7 @@ public final class MainActivity extends Activity {
         symbolSize.setMarginEnd(dp(8));
         heading.addView(symbol, symbolSize);
         LinearLayout identity = column(0);
-        TextView name = text(device.name, 17, INK, true);
-        name.setMaxLines(2);
-        name.setEllipsize(TextUtils.TruncateAt.END);
+        TextView name = editableDeviceName(device);
         add(identity, name, 0);
         add(identity, powerStatus(device), 1);
         heading.addView(identity, new LinearLayout.LayoutParams(0, WRAP, 1));
@@ -1100,12 +1167,12 @@ public final class MainActivity extends Activity {
     private View powerButton(int index, SHome.Device device) {
         boolean on = Boolean.TRUE.equals(device.on);
         String action = device.on == null ? "전원 선택" : on ? "끄기" : "켜기";
-        ImageButton control = iconButton(device.name + " " + powerLabel(device) + ", " + action,
+        ImageButton control = iconButton(deviceName(device) + " " + powerLabel(device) + ", " + action,
                 device.on == null ? ControlIcon.HELP : ControlIcon.POWER,
                 device.on == null ? POWER_UNKNOWN : Color.WHITE,
                 device.on == null ? UNKNOWN_SURFACE : powerColor(device.on), () -> {
                     if (device.on == null) {
-                        new AlertDialog.Builder(this).setTitle(device.name + " 전원")
+                        new AlertDialog.Builder(this).setTitle(deviceName(device) + " 전원")
                                 .setItems(new String[]{"켜기", "끄기"},
                                         (dialog, which) -> control(index, device, which == 0, null)).show();
                     } else {
@@ -1119,7 +1186,7 @@ public final class MainActivity extends Activity {
     private View scheduleIcon(SHome.Device device, List<DeviceSchedule> schedules) {
         boolean active = schedules.stream().anyMatch(schedule -> activeSchedule(schedule)
                 && ScheduleEditor.sameDevice(schedule.device, device));
-        return iconButton(device.name + (active ? " 예약 있음, 예약 열기" : " 예약"),
+        return iconButton(deviceName(device) + (active ? " 예약 있음, 예약 열기" : " 예약"),
                 ControlIcon.CLOCK, active ? primaryColor() : MUTED,
                 active ? SELECTED_SURFACE : Color.TRANSPARENT,
                 () -> openDeviceSchedules(device));
@@ -1137,9 +1204,7 @@ public final class MainActivity extends Activity {
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout identity = column(0);
-        TextView name = text(device.name, 17, INK, true);
-        name.setMaxLines(2);
-        name.setEllipsize(TextUtils.TruncateAt.END);
+        TextView name = editableDeviceName(device);
         add(identity, name, 0);
         add(identity, powerStatus(device), 2);
         top.addView(identity, new LinearLayout.LayoutParams(0, WRAP, 1));
@@ -1154,7 +1219,7 @@ public final class MainActivity extends Activity {
         TextView currentValue = text(reading, 22, INK, true);
         currentValue.setGravity(Gravity.CENTER);
         currentValue.setFontFeatureSettings("tnum");
-        currentValue.setContentDescription(device.name + " 현재 온도 " + reading);
+        currentValue.setContentDescription(deviceName(device) + " 현재 온도 " + reading);
         add(current, currentValue, 0);
         LinearLayout temperatures = stacked ? new LinearLayout(this) : top;
         temperatures.setGravity(Gravity.CENTER_VERTICAL);
@@ -1188,13 +1253,13 @@ public final class MainActivity extends Activity {
         target.setMinimumWidth(dp(64));
         target.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE),
                 surface(CARD, CONTROL_OUTLINE, 14), null));
-        target.setContentDescription(device.name + " 희망 온도 " + value + ", 조절");
+        target.setContentDescription(deviceName(device) + " 희망 온도 " + value + ", 조절");
         return target;
     }
 
     private void openTemperature(int index, SHome.Device device) {
         LinearLayout content = column(16);
-        AlertDialog sheet = new AlertDialog.Builder(this).setTitle(device.name + " 희망 온도")
+        AlertDialog sheet = new AlertDialog.Builder(this).setTitle(deviceName(device) + " 희망 온도")
                 .setView(content).setNegativeButton("닫기", null).create();
         if (device.current != null) {
             add(content, text("현재 " + amount(device.current, "°C"), 15, MUTED, false), 0);
@@ -1211,14 +1276,14 @@ public final class MainActivity extends Activity {
         double baseline = actual >= 0 ? actual : device.current == null ? 22 : device.current;
         int start = Math.max(minimum, Math.min(maximum, (int) Math.round(baseline)));
         int[] draft = {-1};
-        ImageButton apply = iconButton(device.name + " 희망 온도 적용", ControlIcon.CHECK,
+        ImageButton apply = iconButton(deviceName(device) + " 희망 온도 적용", ControlIcon.CHECK,
                 Color.WHITE, primaryColor(), () -> {
                     onApply.run();
                     control(index, device, null, (double) draft[0]);
                 });
-        ImageButton minus = iconButton(device.name + " 희망 온도 낮추기", ControlIcon.MINUS,
+        ImageButton minus = iconButton(deviceName(device) + " 희망 온도 낮추기", ControlIcon.MINUS,
                 INK, SOFT, () -> {});
-        ImageButton plus = iconButton(device.name + " 희망 온도 높이기", ControlIcon.PLUS,
+        ImageButton plus = iconButton(deviceName(device) + " 희망 온도 높이기", ControlIcon.PLUS,
                 INK, SOFT, () -> {});
         Button value = button("", false, view -> {});
         value.setPadding(dp(4), 0, dp(4), 0);
@@ -1229,7 +1294,7 @@ public final class MainActivity extends Activity {
             double display = draft[0] < 0 ? actual : draft[0];
             String reading = display < 0 ? "" : amount(display, "");
             value.setText(reading.isEmpty() ? "—" : reading + "°");
-            value.setContentDescription(device.name + " 희망 온도 선택, "
+            value.setContentDescription(deviceName(device) + " 희망 온도 선택, "
                     + (reading.isEmpty() ? "미설정" : reading + "도"));
             minus.setEnabled(display < 0 || display > minimum);
             plus.setEnabled(display < 0 || display < maximum);
@@ -1279,7 +1344,8 @@ public final class MainActivity extends Activity {
 
     private void control(int index, SHome.Device device, Boolean on, Double temperature) {
         SHome connection = client;
-        String name = device.name + (device.heating ? " 난방" : "");
+        String label = deviceName(device);
+        String name = device.heating && !label.endsWith("난방") ? label + " 난방" : label;
         String change = temperature != null ? "희망 온도 변경"
                 : Boolean.TRUE.equals(on) ? "켜기" : "끄기";
         run(name + " " + change + " 요청을 보내고 있어요.", () -> connection.command(device, on, temperature),

@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 
 public final class DeviceShortcuts {
     private static final String EXTRA_ID = "device_shortcut_id";
@@ -38,17 +39,17 @@ public final class DeviceShortcuts {
         }
     }
 
-    static Map<String, Action> actions(String owner, List<SHome.Device> devices) {
+    static Map<String, Action> actions(String owner, List<SHome.Device> devices,
+                                       Function<SHome.Device, String> nameOf) {
         Map<String, Action> actions = new LinkedHashMap<>();
         if (owner.isEmpty()) return actions;
         for (int i = 0; i < devices.size(); i++) {
             SHome.Device device = devices.get(i);
-            String name = device.name;
-            if (device.heating) name += " 난방";
-            else if (!name.contains("조명") && !name.contains("전등")) name += " 조명";
-            String key = "device|" + device.type + "|" + device.parent + "|" + device.address;
-            actions.put(id(owner, key + "|on"), new Action(name + " 켜기", i, device.heating, true));
-            actions.put(id(owner, key + "|off"), new Action(name + " 끄기", i, device.heating, false));
+            String name = nameOf.apply(device);
+            actions.put(deviceId(owner, device, true),
+                    new Action(deviceLabel(device, name, true), i, device.heating, true));
+            actions.put(deviceId(owner, device, false),
+                    new Action(deviceLabel(device, name, false), i, device.heating, false));
         }
         if (devices.stream().anyMatch(device -> !device.heating)) {
             actions.put(id(owner, "lights-off"), new Action("일괄 소등", -1, false, false));
@@ -63,10 +64,36 @@ public final class DeviceShortcuts {
         return UUID.nameUUIDFromBytes((owner + "|" + key).getBytes(StandardCharsets.UTF_8)).toString();
     }
 
+    private static String deviceId(String owner, SHome.Device device, boolean on) {
+        return id(owner, "device|" + device.key() + (on ? "|on" : "|off"));
+    }
+
+    private static String deviceLabel(SHome.Device device, String name, boolean on) {
+        if (device.heating && !name.endsWith("난방")) name += " 난방";
+        if (!device.heating && !name.contains("조명") && !name.contains("전등")) name += " 조명";
+        return name + (on ? " 켜기" : " 끄기");
+    }
+
+    static void updateName(Context context, String owner, SHome.Device device) {
+        ShortcutManager manager = context.getSystemService(ShortcutManager.class);
+        if (manager == null) return;
+        String name = DeviceNames.get(context, owner, device);
+        List<ShortcutInfo> updates = new ArrayList<>();
+        for (boolean on : new boolean[]{true, false}) {
+            updates.add(new ShortcutInfo.Builder(context, deviceId(owner, device, on))
+                    .setShortLabel(deviceLabel(device, name, on)).build());
+        }
+        try {
+            manager.updateShortcuts(updates);
+        } catch (IllegalStateException | IllegalArgumentException shortcutUnavailable) {
+            // The next full device refresh can update the system's labels.
+        }
+    }
+
     static void publish(Context context, String owner, List<SHome.Device> devices) {
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
         if (manager == null) return;
-        Map<String, Action> actions = actions(owner, devices);
+        Map<String, Action> actions = actions(owner, devices, device -> DeviceNames.get(context, owner, device));
         try {
             if (actions.isEmpty()) {
                 manager.removeAllDynamicShortcuts();

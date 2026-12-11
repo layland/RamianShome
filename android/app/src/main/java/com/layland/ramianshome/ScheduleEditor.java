@@ -249,8 +249,8 @@ final class ScheduleEditor {
         return devices.get(selected);
     }
 
-    private static String deviceName(SHome.Device device) {
-        return device.name + (device.heating ? " · 난방" : " · 조명");
+    private String deviceName(SHome.Device device) {
+        return activity.deviceName(device) + (device.heating ? " · 난방" : " · 조명");
     }
 
     private static int defaultTemperature(SHome.Device device) {
