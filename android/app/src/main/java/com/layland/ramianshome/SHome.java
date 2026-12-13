@@ -44,6 +44,7 @@ final class SHome {
     private String home;
     private boolean mhps;
     private Map<String, String> deviceInventory;
+    private List<Device> devicePreview;
 
     static class Failure extends Exception {
         final int status;
@@ -97,6 +98,10 @@ final class SHome {
         int minimum() { return type.equals("boiler/br") ? 10 : 5; }
 
         String key() { return type + "|" + parent + "|" + address; }
+
+        Device withoutState() {
+            return new Device(type, address, parent, name, null, null, null);
+        }
     }
 
     static final class DeviceList {
@@ -331,6 +336,14 @@ final class SHome {
         JSONObject result = new JSONObject()
                 .put("token", token).put("wallpad", wallpad).put("home", home).put("mhps", mhps);
         if (deviceInventory != null) result.put("deviceInventory", new JSONObject(deviceInventory));
+        if (devicePreview != null) {
+            JSONArray preview = new JSONArray();
+            for (Device device : devicePreview) {
+                preview.put(new JSONObject().put("type", device.type).put("address", device.address)
+                        .put("parent", device.parent).put("name", device.name));
+            }
+            result.put("devicePreview", preview);
+        }
         JSONArray stored = new JSONArray();
         for (HttpCookie cookie : cookies.getCookieStore().getCookies()) {
             stored.put(new JSONObject().put("name", cookie.getName()).put("value", cookie.getValue())
@@ -354,6 +367,15 @@ final class SHome {
                 client.deviceInventory.put(key, field(inventory, key));
             }
         }
+        if (saved.optJSONArray("devicePreview") != null) {
+            client.devicePreview = new ArrayList<>();
+            for (JSONObject entry : rows(saved, "devicePreview")) {
+                String address = id(field(entry, "address"));
+                if (address.isEmpty()) continue;
+                client.devicePreview.add(new Device(field(entry, "type"), address,
+                        id(field(entry, "parent")), field(entry, "name"), null, null, null));
+            }
+        }
         for (JSONObject entry : rows(saved, "cookies")) {
             HttpCookie cookie = new HttpCookie(entry.getString("name"), entry.getString("value"));
             cookie.setVersion(0);
@@ -368,6 +390,7 @@ final class SHome {
     void login(String user, String password, String installationId) throws Exception {
         token = null;
         deviceInventory = null;
+        devicePreview = null;
         cookies.getCookieStore().removeAll();
         try {
             request("GET", "v18/users/checkAppVersion",
@@ -410,7 +433,29 @@ final class SHome {
     }
 
     DeviceList devices(boolean refreshInventory) throws Exception {
-        return mhps ? mhpsDevices(refreshInventory) : legacyDevices(refreshInventory);
+        DeviceList result = mhps ? mhpsDevices(refreshInventory) : legacyDevices(refreshInventory);
+        if (!result.partial) {
+            devicePreview = new ArrayList<>(result.devices.size());
+            for (Device device : result.devices) devicePreview.add(device.withoutState());
+        }
+        return result;
+    }
+
+    List<Device> cachedDevices() {
+        if (devicePreview != null) return Collections.unmodifiableList(devicePreview);
+        if (!mhps || deviceInventory == null) return Collections.emptyList();
+        // Older sessions contain inventory names but not the last device rows.
+        List<Device> preview = new ArrayList<>();
+        JSONObject unknownState = new JSONObject();
+        for (String[] type : MHPS_TYPES) {
+            String prefix = type[1];
+            for (Map.Entry<String, String> entry : deviceInventory.entrySet()) {
+                if (!entry.getKey().startsWith(prefix)) continue;
+                String address = id(entry.getKey().substring(prefix.length()));
+                if (!address.isEmpty()) preview.add(mhpsDevice(type[0], address, entry.getValue(), unknownState));
+            }
+        }
+        return preview;
     }
 
     private DeviceList mhpsDevices(boolean refreshInventory) throws Exception {

@@ -156,6 +156,7 @@ public final class MainActivity extends Activity {
                 }
                 client = saved;
                 owner = savedOwner;
+                devices.addAll(saved.cachedDevices());
                 ScheduleAlarm.plan(this);
                 render();
                 if (pendingShortcut == null) refresh();
@@ -1019,8 +1020,10 @@ public final class MainActivity extends Activity {
 
     private void renderDevices() {
         if (devices.isEmpty()) {
-            add(card(content, 13), text(devicesLoaded ? "조회된 조명이나 난방 기기가 없어요."
-                    : "기기 목록을 조회해 주세요.", 15, MUTED, false), 0);
+            if (devicesLoaded) {
+                add(card(content, 13), text("조회된 조명이나 난방 기기가 없어요.", 15, MUTED, false), 0);
+            }
+            return;
         }
         List<Integer> lights = new ArrayList<>();
         List<Integer> heating = new ArrayList<>();
