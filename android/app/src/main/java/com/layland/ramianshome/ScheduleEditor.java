@@ -24,6 +24,7 @@ import static com.layland.ramianshome.MainActivity.SOFT;
 
 final class ScheduleEditor {
     static final String[] DAYS = {"월", "화", "수", "목", "금", "토", "일"};
+    private static final int DAILY = (1 << DAYS.length) - 1;
     private static final String[] ACTIONS = {"켜기", "끄기", "온도 설정"};
 
     interface Saved {
@@ -41,6 +42,7 @@ final class ScheduleEditor {
     private Button timeButton;
     private final Button[] actions = new Button[ACTIONS.length];
     private final Button[] weekdays = new Button[DAYS.length];
+    private Button daily;
     private LinearLayout temperatureRow;
     private TextView temperatureValue;
     private Button cooler;
@@ -138,7 +140,13 @@ final class ScheduleEditor {
         frequency.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         activity.add(fields, frequency, 2);
         int width = activity.getResources().getConfiguration().screenWidthDp;
-        int columns = width >= 424 ? 7 : 4;
+        float fontScale = activity.getResources().getConfiguration().fontScale;
+        int columns = width >= 480 && fontScale <= 1.15f ? DAYS.length + 1 : 4;
+        daily = activity.button("매일", false, view -> {
+            days = days == DAILY ? 0 : DAILY;
+            updateDays(frequency);
+        });
+        daily.setPadding(activity.dp(4), 0, activity.dp(4), 0);
         for (int start = 0; start < DAYS.length; start += columns) {
             LinearLayout row = new LinearLayout(activity);
             for (int i = start; i < Math.min(start + columns, DAYS.length); i++) {
@@ -152,7 +160,7 @@ final class ScheduleEditor {
                 weekdays[i] = day;
                 addChoice(row, day);
             }
-            if (start + columns > DAYS.length) addChoice(row, new View(activity));
+            if (start + columns >= DAYS.length) addChoice(row, daily);
             activity.add(fields, row, 6);
         }
 
@@ -225,6 +233,7 @@ final class ScheduleEditor {
         for (int i = 0; i < weekdays.length; i++) {
             markSelected(weekdays[i], (days & (1 << i)) != 0);
         }
+        markSelected(daily, days == DAILY);
         frequency.setText(frequency(days));
     }
 
@@ -259,7 +268,7 @@ final class ScheduleEditor {
 
     static String frequency(int days) {
         if (days == 0) return "한 번";
-        if (days == 127) return "매일";
+        if (days == DAILY) return "매일";
         if (days == 31) return "평일";
         if (days == 96) return "주말";
         StringBuilder names = new StringBuilder();
